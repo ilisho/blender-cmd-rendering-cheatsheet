@@ -9,10 +9,21 @@ import sys
 import threading
 import time
 import uuid
+import ntpath
+import secrets
+import tempfile
 import socket
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+
+# Per-run secret: only the app's own window (and its helpers) know it, so other web pages
+# open in the browser cannot send commands to this local server.
+API_TOKEN = secrets.token_hex(16)
+
+
+def token_file(port):
+    return os.path.join(tempfile.gettempdir(), f"blnd_crunch_{int(port)}.token")
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
@@ -127,6 +138,11 @@ def load_config():
                 j.setdefault("scenes_list", [])
                 j.setdefault("samples", 0)
                 j.setdefault("format_override", "SCENE")
+                j.setdefault("alpha", False)
+                if "out_dir" not in j:
+                    j["out_dir"], j["out_name"] = split_out(j.get("output_path", ""))
+                j.setdefault("out_name", "")
+                j.setdefault("scene_engine", "")
             STATE["queue"] = data["queue"]
     except Exception:
         pass
@@ -308,13 +324,15 @@ def _probe_blend(job_id):
                     job["frame_end"] = int(found.get("frame_end", 250))
                     job["frame_step"] = max(1, int(found.get("frame_step", 1)))
                     job["single_frame"] = int(found.get("frame_current", job["frame_start"]))
-                    job["output_path"] = found.get("output_path", "")
+                    job["out_dir"], job["out_name"] = split_out(found.get("output_path", ""))
                     job["engine"] = found.get("engine", "SCENE")
+                    job["scene_engine"] = found.get("engine", "")
                     job["res"] = f"{found.get('res_x', 1920)}x{found.get('res_y', 1080)}"
                     job["format"] = found.get("format", "PNG")
                     job["scene_name"] = found.get("scene_name", "")
                     job["scenes_list"] = found.get("scenes", [])
                     job["scene_samples"] = int(found.get("samples", 0))
+                    job["output_path"] = resolve_output(job)
                     push_log(
                         f"[PROBE OK] {os.path.basename(blend_path)} :: Scene '{job['scene_name']}' | {job['frame_start']}-{job['frame_end']} | {job['res']} | {job['engine']} ({job['scene_samples']} smp)",
                         "ok",
@@ -382,11 +400,15 @@ def add_blend_files(paths, auto_probe=True):
                 "samples": 0,           # 0 = from scene
                 "scene_samples": 0,
                 "output_path": "",
+                "out_dir": "",
+                "out_name": "",
                 "engine": "SCENE",
+                "scene_engine": "",
                 "res": "?",
                 "format": "PNG",
                 "format_override": "SCENE",
                 "skip_existing": True,
+                "alpha": False,
                 "extra_args": "",
                 "enabled": True,
                 "status": "ready",
@@ -497,6 +519,7 @@ DROPZONE_PROC = None
 DROPZONE_PS = r"""
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $port = __PORT__
+$tok = '__TOKEN__'
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'BLND//CRUNCH :: DROP ZONE'
 $f.TopMost = $true
@@ -523,7 +546,7 @@ $drop = {
   $p = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop))
   $body = @{ paths = $p } | ConvertTo-Json -Compress
   try {
-    $r = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/queue/add" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+    $r = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/queue/add" -Method Post -Headers @{ 'X-Crunch-Token' = $tok } -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
     $n = @($r.added).Count
     if ($n -gt 0) { $l.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128); $l.Text = "+ $n FILE(S) ADDED!" }
     else { $l.ForeColor = [System.Drawing.Color]::FromArgb(250, 204, 21); $l.Text = "NO .BLEND FILES FOUND" }
@@ -543,7 +566,7 @@ def open_dropzone(port):
     if DROPZONE_PROC is not None and DROPZONE_PROC.poll() is None:
         return False   # already open
     import base64
-    script = DROPZONE_PS.replace("__PORT__", str(int(port)))
+    script = DROPZONE_PS.replace("__PORT__", str(int(port))).replace("__TOKEN__", API_TOKEN)
     enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     DROPZONE_PROC = subprocess.Popen(
         ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
@@ -563,73 +586,109 @@ def split_extra(job):
     return extra, []
 
 
+# ALPHA: transparent film + transparent glass + RGBA output (JPEG/FFMPEG keep their colour mode).
+ALPHA_EXPR = (
+    "s=bpy.context.scene; s.render.film_transparent=True; "
+    "(setattr(s.cycles,'film_transparent_glass',True) if hasattr(s,'cycles') else None); "
+    "im=s.render.image_settings; "
+    "(setattr(im,'color_mode','RGBA') if im.file_format not in ('JPEG','FFMPEG') else None)"
+)
+
+
+def split_out(path):
+    """Old single OUT path -> (folder, name). 'C:\\x\\' -> ('C:\\x', ''), 'C:\\x\\img_####' -> ('C:\\x', 'img_####')."""
+    path = (path or "").strip().strip('"')
+    if not path:
+        return "", ""
+    if path.endswith(("\\", "/")):
+        return path.rstrip("\\/"), ""
+    return ntpath.dirname(path), ntpath.basename(path)
+
+
+def resolve_output(job):
+    """OUT FOLDER + NAME -> the path given to Blender's -o ('' = keep the .blend's own output)."""
+    folder = (job.get("out_dir") or "").strip().strip('"')
+    name = (job.get("out_name") or "").strip().strip('"')
+    if not folder and not name:
+        return ""
+    fmt = (job.get("format_override") or "SCENE").upper()
+    if fmt == "SCENE":
+        fmt = (job.get("format") or "").upper()
+    if name and "#" not in name and fmt != "FFMPEG":
+        name += "####"                      # frame number, e.g. web_anim_0001.png
+    if not folder:
+        return "//" + name                  # next to the .blend file
+    if not name:
+        return folder.rstrip("\\/") + "\\"   # just frame numbers: 0001.png ... inside the folder
+    return ntpath.join(folder, name)
+
+
 def build_command(blender_exe, job, factory_startup=False, start_override=None):
+    """Every field that is set is passed in every mode. Untouched fields (SCENE / 0 / empty)
+    keep the value saved in the .blend. MODE only decides the frames:
+    SCENE DEFAULT = frame range from the .blend (-a), CUSTOM RANGE = -s/-e/-j, 1 FRAME = -f."""
     cmd = [blender_exe]
     if factory_startup:
         cmd.append("--factory-startup")
     cmd += ["-b", job["blend_path"]]
-
     mode = job.get("render_mode") or "scene"
-
-    # Pure SCENE DEFAULT (-a): zero overrides from UI, render 100% as saved in .blend.
-    # On auto-resume only the start frame changes (-s), nothing else is overridden.
-    if mode == "scene":
-        py_bits = ["import bpy", "s=bpy.context.scene", "print('__BLND_RANGE__', s.frame_start, s.frame_end, s.frame_step, flush=True)"]
-        if job.get("skip_existing"):
-            py_bits.append("s.render.use_overwrite = False")
-        cmd += ["--python-expr", "; ".join(py_bits)]
-        pre, post = split_extra(job)
-        cmd += pre
-        if start_override is not None:
-            cmd += ["-s", str(int(start_override))]
-        cmd += ["-a"] + post
-        return cmd
 
     sc_name = (job.get("scene_name") or "").strip()
     if sc_name:
         cmd += ["-S", sc_name]
 
     eng = (job.get("engine") or "SCENE").upper()
-    if eng in ("CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"):
+    if eng in ("CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH") and eng != (job.get("scene_engine") or "").upper():
         cmd += ["-E", eng]
 
     fmt = (job.get("format_override") or "SCENE").upper()
-    if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP"):
+    if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP", "TIFF"):
         cmd += ["-F", fmt]
 
-    out_path = (job.get("output_path") or "").strip()
+    out_path = resolve_output(job)
     if out_path:
         cmd += ["-o", out_path]
 
-    py_parts = []
+    py_parts = ["import bpy", "s=bpy.context.scene"]
+    if mode == "scene":
+        py_parts.append("print('__BLND_RANGE__', s.frame_start, s.frame_end, s.frame_step, flush=True)")
     if job.get("skip_existing"):
-        py_parts.append("bpy.context.scene.render.use_overwrite = False")
+        py_parts.append("s.render.use_overwrite = False")
     smp = int(job.get("samples") or 0)
     if smp > 0:
         py_parts.append(
-            f"s=bpy.context.scene; "
             f"(setattr(s.cycles,'samples',{smp}) if hasattr(s,'cycles') else None); "
             f"(setattr(s.eevee,'taa_render_samples',{smp}) if hasattr(s,'eevee') else None)"
         )
-    if py_parts:
-        cmd += ["--python-expr", "import bpy; " + "; ".join(py_parts)]
+    if job.get("alpha"):
+        py_parts.append(ALPHA_EXPR)
+    if len(py_parts) > 2:
+        cmd += ["--python-expr", "; ".join(py_parts)]
 
     pre, post = split_extra(job)
     cmd += pre
 
     if mode == "single":
-        sf = int(job.get("single_frame", 1))
-        cmd += ["-f", str(sf)]
+        cmd += ["-f", str(int(job.get("single_frame", 1)))]
+    elif mode == "scene":
+        if start_override is not None:
+            cmd += ["-s", str(int(start_override))]
+        cmd += ["-a"]
     else:
-        s = int(start_override if start_override is not None else job.get("frame_start", 1))
+        st = int(start_override if start_override is not None else job.get("frame_start", 1))
         e = int(job.get("frame_end", 250))
         j = max(1, int(job.get("frame_step", 1)))
-        cmd += ["-s", str(s), "-e", str(e), "-j", str(j), "-a"]
+        cmd += ["-s", str(st), "-e", str(e), "-j", str(j), "-a"]
     return cmd + post
 
 
 def fmt_cmd(cmd, shell="cmd"):
-    parts = [f'"{c}"' if (" " in c or ";" in c or "&" in c or "(" in c) else c for c in cmd]
+    def q(c):
+        if " " in c or ";" in c or "&" in c or "(" in c:
+            # a trailing backslash before the closing quote would escape it in CMD/PS
+            return f'"{c}\\"' if c.endswith("\\") else f'"{c}"'
+        return c
+    parts = [q(c) for c in cmd]
     if shell == "ps":
         return "& " + " ".join(parts)
     return " ".join(parts)
@@ -640,6 +699,7 @@ SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
 SKIP_RE = re.compile(r"skipping existing frame", re.I)
 APPEND_RE = re.compile(r"Append frame\s+(-?\d+)")          # FFMPEG video output
 SAMPLE_RE = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")  # Cycles "Sample 5/128", EEVEE "Rendering 5 / 64 samples"
+SAVE_ERR_RE = re.compile(r"cannot save|Couldn't create directory|Unable to open .* for writing", re.I)
 RANGE_RE = re.compile(r"__BLND_RANGE__\s+(-?\d+)\s+(-?\d+)\s+(\d+)")
 
 
@@ -787,6 +847,7 @@ def render_worker():
 
             cur_frame = None
             frame_t0 = None
+            save_error = False
 
             for raw_line in proc.stdout:
                 if ABORT_FLAG:
@@ -794,6 +855,9 @@ def render_worker():
                 line = raw_line.rstrip("\r\n")
                 if not line:
                     continue
+
+                if SAVE_ERR_RE.search(line):
+                    save_error = True
 
                 m_rng = RANGE_RE.search(line)
                 if m_rng:
@@ -898,6 +962,10 @@ def render_worker():
             if rc == 0:
                 success = True
                 break
+            if save_error:
+                push_log(f"[OUTPUT ERROR] Blender could not save frame {cur_frame} - check the OUT path / folder. "
+                         "Not retrying: the same error would repeat.", "err")
+                break
             push_log(f"[CRASH] Blender exited with code {rc} at frame {cur_frame}", "err")
             if attempts < max_attempts and not is_single:
                 resume_from = cur_frame if cur_frame is not None else f_start
@@ -976,6 +1044,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _port(self):
+        return self.server.server_address[1]
+
+    def _host_ok(self):
+        # Blocks DNS-rebinding tricks: the request must be addressed to this machine by IP/localhost.
+        host = (self.headers.get("Host") or "").lower()
+        port = self._port()
+        return host in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def _post_ok(self):
+        port = self._port()
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return False
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if not ctype.startswith("application/json"):
+            return False
+        tok = self.headers.get("X-Crunch-Token") or ""
+        return secrets.compare_digest(tok, API_TOKEN)
+
+    def _deny(self):
+        self.send_response(403)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _read_json(self):
         n = int(self.headers.get("Content-Length", 0))
         if n <= 0:
@@ -983,10 +1076,13 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n).decode("utf-8"))
 
     def do_GET(self):
+        if not self._host_ok():
+            self._deny()
+            return
         parsed = urlparse(self.path)
         if parsed.path == "/" or parsed.path == "/index.html":
             with open(INDEX_PATH, "rb") as f:
-                data = f.read()
+                data = f.read().replace(b"__CRUNCH_TOKEN__", API_TOKEN.encode("ascii"))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -1037,6 +1133,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global ABORT_FLAG, ACTIVE_PROC, CANCEL_POST_FLAG
+        if not (self._host_ok() and self._post_ok()):
+            self._deny()
+            return
         parsed = urlparse(self.path)
         body = self._read_json()
 
@@ -1081,8 +1180,8 @@ class Handler(BaseHTTPRequestHandler):
             fields = body.get("fields", {})
             allowed = (
                 "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
-                "scene_name", "samples", "output_path", "engine", "format_override",
-                "skip_existing", "extra_args", "enabled", "status"
+                "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
+                "skip_existing", "alpha", "extra_args", "enabled", "status"
             )
             with STATE_LOCK:
                 job = next((j for j in STATE["queue"] if j["id"] == jid), None)
@@ -1090,6 +1189,7 @@ class Handler(BaseHTTPRequestHandler):
                     for k in allowed:
                         if k in fields:
                             job[k] = fields[k]
+                    job["output_path"] = resolve_output(job)
             save_config()
             push_state()
             self._send_json({"ok": True})
@@ -1227,10 +1327,15 @@ def instance_alive(port):
 
 
 def forward_to_instance(port, paths):
+    try:
+        with open(token_file(port), "r", encoding="utf-8") as f:
+            tok = f.read().strip()
+    except OSError:
+        tok = ""
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/queue/add",
         data=json.dumps({"paths": paths}).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "X-Crunch-Token": tok},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=5) as r:
@@ -1285,10 +1390,17 @@ def main():
         input("Press Enter to exit...")
         return
 
+    # Lets a second launch (files dropped on the .bat) hand files to this running instance.
+    try:
+        with open(token_file(port), "w", encoding="utf-8") as f:
+            f.write(API_TOKEN)
+    except OSError:
+        pass
+
     if initial_blends:
         add_blend_files(initial_blends, auto_probe=True)
 
-    push_log("BLND//CRUNCH v0.2.1 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log("BLND//CRUNCH v0.2.2 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
     push_log(f"Blender: {STATE['blender_exe']}", "info")

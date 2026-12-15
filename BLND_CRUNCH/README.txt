@@ -1,6 +1,11 @@
-BLND//CRUNCH v0.2.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.2.2 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.2.2: every field (scene, engine, format, samples, output) now works in every mode - SCENE DEFAULT
+        only means "frame range from the .blend"; OUT split into OUT FOLDER + NAME (frame number ####
+        added automatically, final path shown next to it); TIFF format; new ALPHA checkbox
+        (Film Transparent + Transparent Glass + RGBA); a save/output error stops the job instead of
+        auto-resuming 3 times; local server only accepts commands from the app's own window.
 v0.2.1: mascot icon (BLND_CRUNCH.ico + app window icon), mascot sprite no longer has missing body parts.
 
 START:
@@ -21,12 +26,16 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
-- MODE: SCENE DEFAULT (-a, exactly as saved in the .blend), CUSTOM RANGE
-  (-s/-e/-j) or 1 FRAME (-f).
+- MODE: SCENE DEFAULT (-a, frame range as saved in the .blend), CUSTOM RANGE (-s/-e/-j) or 1 FRAME (-f).
+  The mode only decides the frames - every other field you change is applied in all modes;
+  fields left at SCENE / 0 / empty keep the values saved in the .blend.
+- OUT FOLDER + NAME: where to render and the file name. Frame number is added automatically
+  (web_anim_ -> web_anim_0001.png); empty NAME = 0001.png ...; the final -o path is shown next to it.
 - SCENE (-S): list of all scenes in the .blend (read by PROBE).
 - SAMPLES: override Cycles / EEVEE samples without opening Blender (0 = scene value).
 - --factory-startup: clean start without third-party addons.
 - ENGINE (-E) and FMT (-F): PNG / EXR / EXR MULTI / JPEG / FFMPEG / WEBP.
+- ALPHA: Film Transparent + Transparent Glass + RGBA output for the job.
 - SKIP EXISTING: frames already on disk are skipped and counted as done.
 - AUTO-RESUME: restarts Blender from the last frame if it crashes (up to 3 tries).
 - Progress: frame, done/total, frames left, skipped, real average per frame

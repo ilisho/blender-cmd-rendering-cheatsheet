@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFOElEQVR4Xu1bT2hURxx+1toEo8FDzUoKpbJqD0oJ0sYFReJBhFqIghAxNPQg0oOK0DZUsYp4sMQIoqVIqSCGLQ0I2xwUggeDqKypSBA9aA2C6OKuPUTNaqwVxd+876Xzy/u9mfeyInbnu8zu7LyZ2fm+35+Z994UT0Cp03sh/fY2oqHLmxI273fexj9TSbzLOwPzi35trOQ4bxylzgIpmiuh6hUQ2MXrZr6pfiSRCoYezkp0nYSrGwv0E5TgFFBp5jnTx1dOCyUjnVVBZmnDv4kYnqwyoISqV8CEKJAUnPn+HU3UVfHPa1ROZFwNfb6kyrhKwHiTVYJTQFLGAc48GAXzQEdat/X0TDvbH34UPcPJKsEpIKkCbOM6bL8jrUY6Pmw3JBSTnqnPUFJEUiU4BcRVgIn5gLms6nq4XSWb+fJ0KndnnlkOqecP40pSvqNSSqh6BVhngibm4f3BuAkDfz3XmrTMn2q6RMsnoDRTlJDyBJcJ+jD6gEozD5gYT322UFME8gooDD7GpARTdKh6H2BUgIS4Nh8XPJPkiKsECU4BcZkBRg8uoo8mpkyQbB349uRT+thz94kab5N+QgQl7MmbRgqHU4C0bpL3h+0DEoOoh0L4dxNSv6gzxB7WEPUAVwT2Djw/kKKBU4CJCcn7SrafL6scvtW/UGIett3tqRMjEzjTXAnYZfJzBxOcAqQV4rZum+MHtumfBUro3rdT/XRuv9YEzPauUAcBbWfUkRBnXFKm5+8isXsEpDNHpwCJIawYlBDY7Ooa6RLCiYFRKjOGdqnF6tTYW5ylonioXZV+nMdeoa99NtW3Zu9Tie+ZuuhzBSi243R0O6eASDr/c16fK71HTbsNF/T0n9AYtUVqq1IC0LfvK6Ukn2koI1MX3WPcO05OAbYMmaIA4n/Gt2XOKGyc13OgXet23TdwSD6J7xJNd5yqXgHimaB0lzdgWvDCJoaTAsoIsOw7+pjvP6j5Cj4/ng/U1c6g9u5M0IfoA3CaCiVgZW3j/IwlG0LJHr34W2g9YLou8CXII/r17qBM+AjPU9ELzHNUvQ+wjgLtf/zjL154PsB3gaPlB9QemZstbK/r3bJe6zLfWKv5gtyImieiwNDD8Bk4BdgyIwF3eFrm6y3iMg/Eva7WZx6AErNrVM3PF6KfQ3AKMCkA0WBpg/6cH+7MHG1WPQRKuDykbHHVNioDb22J1u3HtJZFvz+UJiBKrWtR8d70DJFTgGlFAaxkeUzt97NrlJcFxgpjsRjvPXCE2rd987XWD6/nCiqes5sxolZdrT5PDqcAu/X0AuYlwBvz+Nx2+PfQS8A8GAdQ/+WqdVRlOoGC8jA+4r+U+TkFMFgrYOKKIjOMBhRhUgIARcCLe55+psefLOF5QFw4HxB3xTgQd2GrA0KHUMKuOx9Ri+u5H6mErYPxtpYFVF+sUXkE7htgd/fFAn3K495exX3PUpmAU0BSBWDl17IXOmCT47tHhQ8aP9SG+njt9/S9y8/YkDl6T0+FTmlw+jyqzw3ejpyyrfd3CvCRWAFY6dyIygw9/0mO7tU6QU2ffEoV9/8uaT+c/UHfz6d85os1n1O75XtV/nB2RTjhcZmWUPU+IPFbY9gTcNtufnyTFhs2O/v9Bk0B1zvrNTLAOLCl7wZ9LBTuUDn39gWtP+BuIdoXAFwp7q0xhsAH4D06vGEpvTnKmecMg3kAth/YvODlTehqvkdNOgfnUAnlYXwJQ1cu0U+3NqtDQffmKEPoG9Wv8H97e3zuT/X0X8uP9ePhqo8CLwEh/QbRCZX/jwAAAABJRU5ErkJggg==">
-<title>BLND//CRUNCH v0.2.1 :: CLI RENDER ENGINE</title>
+<title>BLND//CRUNCH v0.2.2 :: CLI RENDER ENGINE</title>
 <style>
   :root {
     --bg: #121215;
@@ -311,6 +311,8 @@
   }
   .job-grid input[type="number"] { width: 58px; }
   .job-grid .out-inp { width: 240px; }
+  .job-grid .name-inp { width: 150px; }
+  .job-grid .out-preview { font-size: 0.85em; opacity: 0.7; align-self: center; word-break: break-all; }
   .job-grid .scene-inp { width: 110px; }
   .job-grid .extra-inp { width: 120px; }
 
@@ -494,7 +496,7 @@
   <canvas id="demoCanvas"></canvas>
   <div class="header-overlay">
     <div>
-      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.2.1</span></div>
+      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.2.2</span></div>
       <div class="brand-sub">CYCLES &amp; EEVEE CLI BATCH RENDERER :: BLENDER EDITION</div>
     </div>
     <div class="header-badges">
@@ -504,7 +506,7 @@
   </div>
   <div class="marquee-bar">
     <div class="marquee-track">
-      &gt;&gt;&gt; BLND//CRUNCH v0.2.1 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
+      &gt;&gt;&gt; BLND//CRUNCH v0.2.2 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
     </div>
   </div>
 </div>
@@ -1026,8 +1028,9 @@ function showToast(msg) {
   el._t = setTimeout(() => el.style.display = 'none', 2000);
 }
 
+const CRUNCH_TOKEN = '__CRUNCH_TOKEN__';   // filled in by server.py when the page is served
 async function api(url, body = null) {
-  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Crunch-Token': CRUNCH_TOKEN }, body: JSON.stringify(body) } : {};
   const r = await fetch(url, opts);
   return r.json();
 }
@@ -1164,7 +1167,7 @@ function renderState(st) {
             <span class="badge ${bClass}">${j.status}</span>
             <span class="job-name">${esc(j.name)}</span>
             <span class="job-path" title="${esc(j.blend_path)}">${esc(j.blend_path)}</span>
-            <span class="badge b-ready" style="opacity:0.85;">${esc(j.res || '?')} ${esc(j.format || '')}</span>
+            <span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>
           </div>
           <div style="display:flex;gap:4px;">
             <button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" title="Clear all overrides: render exactly as saved in the .blend (-a)">DEFAULT</button>
@@ -1181,7 +1184,7 @@ function renderState(st) {
           <div class="field-grp">
             <span class="field-lbl">MODE:</span>
             <select onchange="updJob('${j.id}', {render_mode: this.value})">
-              <option value="scene" ${isScene?'selected':''}>SCENE DEFAULT (-a)</option>
+              <option value="scene" ${isScene?'selected':''} title="Frame range from the .blend. All other fields still apply.">SCENE DEFAULT (-a)</option>
               <option value="anim" ${mode==='anim'?'selected':''}>CUSTOM RANGE (-s/-e)</option>
               <option value="single" ${isSingle?'selected':''}>1 FRAME (-f)</option>
             </select>
@@ -1211,17 +1214,27 @@ function renderState(st) {
               <option value="JPEG" ${j.format_override==='JPEG'?'selected':''}>JPEG</option>
               <option value="FFMPEG" ${j.format_override==='FFMPEG'?'selected':''}>FFMPEG</option>
               <option value="WEBP" ${j.format_override==='WEBP'?'selected':''}>WEBP</option>
+              <option value="TIFF" ${j.format_override==='TIFF'?'selected':''}>TIFF</option>
             </select>
           </div>
           <div class="field-grp">
-            <span class="field-lbl">OUT (-o):</span>
-            <input type="text" class="out-inp" value="${esc(j.output_path)}" placeholder="(from scene)" onchange="updJob('${j.id}', {output_path: this.value})" />
+            <span class="field-lbl">OUT FOLDER:</span>
+            <input type="text" class="out-inp" value="${esc(j.out_dir)}" placeholder="(from .blend)" title="Folder to render into" onchange="updJob('${j.id}', {out_dir: this.value})" />
             <button class="btn btn-sm" onclick="browseOut('${j.id}')" title="Pick folder">...</button>
-            <button class="btn btn-sm" onclick="openFolder('${esc(j.output_path).replace(/\\/g, '\\\\')}')" title="Open folder">DIR</button>
+            <button class="btn btn-sm" onclick="openFolder('${esc(j.out_dir).replace(/\\/g, '\\\\')}')" title="Open folder">DIR</button>
           </div>
+          <div class="field-grp">
+            <span class="field-lbl">NAME:</span>
+            <input type="text" class="name-inp" value="${esc(j.out_name)}" placeholder="frame_ (#### auto)" title="File name. Frame number (####) is added automatically if you don't type it: web_anim_ -> web_anim_0001.png. Empty = just 0001.png" onchange="updJob('${j.id}', {out_name: this.value})" />
+          </div>
+          <span class="out-preview" title="Final output path passed to Blender (-o)">&rarr; ${j.output_path ? esc(j.output_path) : '(output as saved in .blend)'}</span>
           <label class="field-grp" style="cursor:pointer;">
             <input type="checkbox" ${j.skip_existing ? 'checked' : ''} onchange="updJob('${j.id}', {skip_existing: this.checked})" />
             <span class="field-lbl" style="color:var(--text);">SKIP EXISTING</span>
+          </label>
+          <label class="field-grp" style="cursor:pointer;" title="Film Transparent + Transparent Glass + RGBA output (JPEG / FFMPEG stay RGB)">
+            <input type="checkbox" ${j.alpha ? 'checked' : ''} onchange="updJob('${j.id}', {alpha: this.checked})" />
+            <span class="field-lbl" style="color:var(--text);">ALPHA</span>
           </label>
           <div class="field-grp">
             <span class="field-lbl">FLAGS:</span>
@@ -1229,7 +1242,7 @@ function renderState(st) {
           </div>
         </div>
       </div>`;
-  }).join('');
+  }).join('') + `<div class="empty-state" style="padding:10px;margin-top:8px;">+ drag more .blend files anywhere into this window, or use [+ ADD .BLEND FILES] / [&#8681; DROP ZONE]</div>`;
 }
 
 async function browseBlends() {
@@ -1249,7 +1262,7 @@ async function browseExe() {
 async function browseOut(jid) {
   const r = await api('/api/browse', { mode: 'folder' });
   if (r.result) {
-    await updJob(jid, { output_path: r.result + '\\frame_####' });
+    await updJob(jid, { out_dir: r.result });
   }
 }
 async function addPastedPath() {
@@ -1259,7 +1272,17 @@ async function addPastedPath() {
   el.value = '';
   await api('/api/queue/add', { paths: [val] });
 }
-async function updJob(id, fields) { await api('/api/queue/update', { id, fields }); }
+async function updJob(id, fields) {
+  await api('/api/queue/update', { id, fields });
+  // Dropdowns / checkboxes keep focus after a change, which blocked the card from redrawing
+  // (e.g. CUSTOM RANGE picked, but START / END fields did not appear). Release focus and redraw.
+  const ae = document.activeElement, list = document.getElementById('queueList');
+  if (ae && list.contains(ae) && (ae.tagName === 'SELECT' || ae.type === 'checkbox')) {
+    ae.blur();
+    lastQueueSig = '';
+    renderState(appState);
+  }
+}
 async function resetToSceneDefault(id) {
   playBeep(660, 0.04);
   await api('/api/queue/update', {
@@ -1270,7 +1293,9 @@ async function resetToSceneDefault(id) {
       samples: 0,
       engine: 'SCENE',
       format_override: 'SCENE',
-      output_path: '',
+      out_dir: '',
+      out_name: '',
+      alpha: false,
       extra_args: '',
     }
   });
