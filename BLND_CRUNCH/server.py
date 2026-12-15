@@ -1,0 +1,1315 @@
+import glob
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import socket
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+INDEX_PATH = os.path.join(APP_DIR, "index.html")
+
+
+def detect_default_blender():
+    candidates = []
+    candidates.extend(glob.glob(r"C:\Program Files\Blender Foundation\Blender *\blender.exe"))
+    for drv in ("C", "D", "E", "F", "G", "H"):
+        for p in (
+            f"{drv}:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe",
+            f"{drv}:\\SteamLibrary\\steamapps\\common\\Blender\\blender.exe",
+            f"{drv}:\\Steam\\steamapps\\common\\Blender\\blender.exe",
+        ):
+            if os.path.exists(p):
+                candidates.append(p)
+    w = shutil.which("blender")
+    if w:
+        candidates.append(w)
+    existing = [c for c in dict.fromkeys(candidates) if os.path.exists(c)]
+    if existing:
+        # Pick newest installed blender.exe by file modification time (e.g. Steam 5.3 over old 5.0)
+        existing.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        return existing[0]
+    return r"C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"
+
+
+DEFAULT_BLENDER = detect_default_blender()
+
+# RLock, not Lock: the old code called push_log() (which takes this lock) while already
+# holding it inside probe_blend -> the whole server froze after the first PROBE finished
+# (progress stuck, buttons dead, next jobs never started).
+STATE_LOCK = threading.RLock()
+SSE_CLIENTS = []
+
+STATE = {
+    "blender_exe": DEFAULT_BLENDER,
+    "post_action": "none",  # none | sleep | shutdown
+    "post_delay": 60,       # seconds countdown before sleep/shutdown
+    "auto_retry": True,
+    "factory_startup": False,
+    "status": "idle",       # idle | running | aborting | countdown
+    "active_job_id": None,
+    "countdown_sec": 0,
+    "queue": [],
+    "progress": {
+        "current_frame": 0,
+        "frame_start": 0,
+        "frame_end": 0,
+        "frames_done": 0,
+        "frames_total": 0,
+        "percent": 0.0,
+        "elapsed_sec": 0.0,
+        "avg_sec": 0.0,
+        "eta_sec": 0.0,
+        "last_saved": "",
+        "frames_left": 0,
+        "frames_skipped": 0,
+        "frame_fraction": 0.0,
+    },
+    "logs": [],
+}
+
+ACTIVE_PROC = None
+ABORT_FLAG = False
+CANCEL_POST_FLAG = False
+
+
+def save_config():
+    try:
+        data = {
+            "blender_exe": STATE["blender_exe"],
+            "post_action": STATE["post_action"],
+            "post_delay": STATE["post_delay"],
+            "auto_retry": STATE["auto_retry"],
+            "factory_startup": STATE["factory_startup"],
+            "queue": STATE["queue"],
+            "known_dirs": STATE.get("known_dirs", [])[-40:],
+        }
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def load_config():
+    if not os.path.exists(CONFIG_PATH):
+        return
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if data.get("blender_exe"):
+            STATE["blender_exe"] = data["blender_exe"]
+        if data.get("post_action") in ("none", "sleep", "shutdown"):
+            STATE["post_action"] = data["post_action"]
+        if isinstance(data.get("post_delay"), (int, float)):
+            STATE["post_delay"] = max(5, int(data["post_delay"]))
+        if isinstance(data.get("auto_retry"), bool):
+            STATE["auto_retry"] = data["auto_retry"]
+        if isinstance(data.get("factory_startup"), bool):
+            STATE["factory_startup"] = data["factory_startup"]
+        if isinstance(data.get("known_dirs"), list):
+            STATE["known_dirs"] = [d for d in data["known_dirs"] if isinstance(d, str)]
+        if isinstance(data.get("queue"), list):
+            for j in data["queue"]:
+                if j.get("status") in ("running", "probing"):
+                    j["status"] = "ready"
+                j.setdefault("render_mode", "scene")
+                j.setdefault("single_frame", j.get("frame_start", 1))
+                j.setdefault("scene_name", "")
+                j.setdefault("scenes_list", [])
+                j.setdefault("samples", 0)
+                j.setdefault("format_override", "SCENE")
+            STATE["queue"] = data["queue"]
+    except Exception:
+        pass
+
+
+def broadcast(event_type, payload):
+    if not isinstance(payload, str):
+        payload = json.dumps(payload, ensure_ascii=False)
+    msg = f"event: {event_type}\ndata: {payload}\n\n"
+    for q in list(SSE_CLIENTS):
+        # Old version disconnected the browser as soon as 200 messages piled up
+        # (Blender start-up spam), after which the UI froze forever. Now we just drop
+        # the oldest message and keep the client.
+        for _ in range(3):
+            try:
+                q.put_nowait(msg)
+                break
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
+
+
+def push_log(text, level="info"):
+    ts = time.strftime("%H:%M:%S")
+    entry = {"ts": ts, "level": level, "text": text}
+    with STATE_LOCK:
+        STATE["logs"].append(entry)
+        if len(STATE["logs"]) > 600:
+            STATE["logs"] = STATE["logs"][-600:]
+    broadcast("log", entry)
+
+
+_LAST_STATE_PUSH = [0.0]
+
+
+def push_state(force=True):
+    # force=False is used for high-frequency updates (every Blender stdout line);
+    # those are limited to ~6 per second so the browser is not flooded.
+    now = time.time()
+    if not force and now - _LAST_STATE_PUSH[0] < 0.16:
+        return
+    _LAST_STATE_PUSH[0] = now
+    with STATE_LOCK:
+        snap = {
+            "blender_exe": STATE["blender_exe"],
+            "post_action": STATE["post_action"],
+            "post_delay": STATE["post_delay"],
+            "auto_retry": STATE["auto_retry"],
+            "factory_startup": STATE["factory_startup"],
+            "status": STATE["status"],
+            "active_job_id": STATE["active_job_id"],
+            "countdown_sec": STATE["countdown_sec"],
+            "queue": STATE["queue"],
+            "progress": STATE["progress"],
+            "server_time": now,
+        }
+        data = json.dumps(snap, ensure_ascii=False)
+    broadcast("state", data)
+
+
+def windows_browse(mode):
+    if mode == "blend_multi":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+            "$d.Title = 'BLND//CRUNCH :: SELECT .BLEND FILES';"
+            "$d.Filter = 'Blender Files (*.blend)|*.blend|All Files (*.*)|*.*';"
+            "$d.Multiselect = $true;"
+            "if ($d.ShowDialog($f) -eq 'OK') { $d.FileNames | ConvertTo-Json -Compress } else { '[]' }"
+        )
+    elif mode == "exe":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+            "$d.Title = 'BLND//CRUNCH :: SELECT BLENDER.EXE';"
+            "$d.Filter = 'Blender Executable (blender.exe)|blender.exe|Executables (*.exe)|*.exe';"
+            "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName | ConvertTo-Json -Compress } else { '\"\"' }"
+        )
+    elif mode == "folder":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+            "$d.Description = 'BLND//CRUNCH :: SELECT OUTPUT FOLDER';"
+            "if ($d.ShowDialog($f) -eq 'OK') { $d.SelectedPath | ConvertTo-Json -Compress } else { '\"\"' }"
+        )
+    else:
+        return []
+    # Invisible top-most owner form, so the dialog never opens hidden behind the app window
+    ps = "Add-Type -AssemblyName System.Windows.Forms;$f = New-Object System.Windows.Forms.Form;$f.TopMost = $true;" + ps
+
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        out = (res.stdout or "").strip()
+        if not out:
+            return [] if mode == "blend_multi" else ""
+        val = json.loads(out)
+        if mode == "blend_multi":
+            if isinstance(val, str):
+                return [val] if val else []
+            return val if isinstance(val, list) else []
+        return val
+    except Exception as e:
+        push_log(f"BROWSE ERROR: {e}", "err")
+        return [] if mode == "blend_multi" else ""
+
+
+PROBE_LOCK = threading.Lock()
+
+
+def probe_blend(job_id):
+    # Probes run one at a time: dropping 10 files used to start 10 Blenders at once,
+    # which ate RAM and made them hit the timeout.
+    with PROBE_LOCK:
+        _probe_blend(job_id)
+
+
+def _probe_blend(job_id):
+    with STATE_LOCK:
+        job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+        if not job:
+            return
+        blender_exe = STATE["blender_exe"]
+        blend_path = job["blend_path"]
+        job["status"] = "probing"
+    push_state()
+    push_log(f"[PROBE] Inspecting {os.path.basename(blend_path)} ...", "sys")
+
+    if not os.path.exists(blender_exe):
+        with STATE_LOCK:
+            job["status"] = "ready"
+        push_log(f"[PROBE] Blender exe not found: {blender_exe}", "err")
+        push_state()
+        return
+
+    expr = (
+        "import bpy, json; s = bpy.context.scene; "
+        "cyc_s = getattr(getattr(s, 'cycles', None), 'samples', 0); "
+        "eev_s = getattr(getattr(s, 'eevee', None), 'taa_render_samples', 0); "
+        "print('__BLND_PROBE__' + json.dumps({"
+        "'frame_start': s.frame_start, 'frame_end': s.frame_end, 'frame_step': s.frame_step, "
+        "'frame_current': s.frame_current, "
+        "'output_path': bpy.path.abspath(s.render.filepath), 'engine': s.render.engine, "
+        "'res_x': s.render.resolution_x, 'res_y': s.render.resolution_y, "
+        "'format': s.render.image_settings.file_format, "
+        "'scene_name': s.name, 'scenes': [sc.name for sc in bpy.data.scenes], "
+        "'samples': cyc_s if s.render.engine == 'CYCLES' else eev_s"
+        "}))"
+    )
+    try:
+        res = subprocess.run(
+            [blender_exe, "--factory-startup", "-b", blend_path, "--python-expr", expr],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        found = None
+        for line in (res.stdout or "").splitlines():
+            if "__BLND_PROBE__" in line:
+                raw = line.split("__BLND_PROBE__", 1)[1].strip()
+                found = json.loads(raw)
+                break
+        with STATE_LOCK:
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            if job:
+                if found:
+                    job["frame_start"] = int(found.get("frame_start", 1))
+                    job["frame_end"] = int(found.get("frame_end", 250))
+                    job["frame_step"] = max(1, int(found.get("frame_step", 1)))
+                    job["single_frame"] = int(found.get("frame_current", job["frame_start"]))
+                    job["output_path"] = found.get("output_path", "")
+                    job["engine"] = found.get("engine", "SCENE")
+                    job["res"] = f"{found.get('res_x', 1920)}x{found.get('res_y', 1080)}"
+                    job["format"] = found.get("format", "PNG")
+                    job["scene_name"] = found.get("scene_name", "")
+                    job["scenes_list"] = found.get("scenes", [])
+                    job["scene_samples"] = int(found.get("samples", 0))
+                    push_log(
+                        f"[PROBE OK] {os.path.basename(blend_path)} :: Scene '{job['scene_name']}' | {job['frame_start']}-{job['frame_end']} | {job['res']} | {job['engine']} ({job['scene_samples']} smp)",
+                        "ok",
+                    )
+                else:
+                    err_tail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip().splitlines()[-2:]
+                    push_log(f"[PROBE WARN] Could not parse metadata for {os.path.basename(blend_path)}: {' | '.join(err_tail)}", "warn")
+                if job["status"] == "probing":
+                    job["status"] = "ready"
+        save_config()
+        push_state()
+    except Exception as e:
+        with STATE_LOCK:
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            if job and job["status"] == "probing":
+                job["status"] = "ready"
+        push_log(f"[PROBE ERR] {e}", "err")
+        push_state()
+
+
+def expand_paths(paths):
+    """Accept .blend files and folders (a folder adds every .blend directly inside it)."""
+    out = []
+    for p in paths:
+        p = str(p).strip().strip('"').strip("'")
+        if not p:
+            continue
+        if os.path.isdir(p):
+            try:
+                out += sorted(os.path.join(p, n) for n in os.listdir(p) if n.lower().endswith(".blend"))
+            except OSError:
+                pass
+        elif p.lower().endswith(".blend"):
+            out.append(p)
+    return out
+
+
+def remember_dir(path):
+    d = os.path.dirname(os.path.abspath(path))
+    kd = STATE.setdefault("known_dirs", [])
+    if d in kd:
+        kd.remove(d)
+    kd.append(d)
+    del kd[:-40]
+
+
+def add_blend_files(paths, auto_probe=True):
+    added = []
+    paths = expand_paths(paths)
+    with STATE_LOCK:
+        for p in paths:
+            remember_dir(p)
+            jid = uuid.uuid4().hex[:8]
+            job = {
+                "id": jid,
+                "blend_path": p,
+                "name": os.path.basename(p),
+                "render_mode": "scene", # scene | anim | single
+                "frame_start": 1,
+                "frame_end": 250,
+                "frame_step": 1,
+                "single_frame": 1,
+                "scene_name": "",
+                "scenes_list": [],
+                "samples": 0,           # 0 = from scene
+                "scene_samples": 0,
+                "output_path": "",
+                "engine": "SCENE",
+                "res": "?",
+                "format": "PNG",
+                "format_override": "SCENE",
+                "skip_existing": True,
+                "extra_args": "",
+                "enabled": True,
+                "status": "ready",
+                "last_frame": None,
+            }
+            STATE["queue"].append(job)
+            added.append(jid)
+    save_config()
+    push_state()
+    if auto_probe:
+        for jid in added:
+            threading.Thread(target=probe_blend, args=(jid,), daemon=True).start()
+    return added
+
+
+# ---------------------------------------------------------------------------
+# Drag & drop into the browser window.
+# Browsers never reveal the full path of a dropped file (only name, size, date),
+# but Blender needs the original path (relative textures, caches). So we look the
+# file up on disk by name + size + modification time: first in folders you used
+# before and Blender's own recent-files list, then Desktop/Downloads/Documents.
+# ---------------------------------------------------------------------------
+SKIP_DIRS = {"appdata", "$recycle.bin", "windows", "program files", "program files (x86)",
+             "programdata", "node_modules", ".git", "__pycache__", "system volume information"}
+
+
+def blender_recent_dirs():
+    dirs = []
+    base = os.path.join(os.environ.get("APPDATA", ""), "Blender Foundation", "Blender")
+    for f in glob.glob(os.path.join(base, "*", "config", "recent-files.txt")):
+        try:
+            with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line:
+                        dirs.append(os.path.dirname(line))
+        except OSError:
+            pass
+    return dirs
+
+
+def locate_files(wanted, budget_sec=6.0):
+    """wanted: [{name, size, mtime(ms)}] -> {name: path}"""
+    todo = {}
+    for w in wanted:
+        todo.setdefault(str(w.get("name", "")).lower(), []).append(w)
+    found = {}
+    t0 = time.time()
+
+    def check_dir(d):
+        try:
+            with os.scandir(d) as it:
+                entries = list(it)
+        except OSError:
+            return []
+        subdirs = []
+        for e in entries:
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if e.name.lower() not in SKIP_DIRS and not e.name.startswith("."):
+                        subdirs.append(e.path)
+                    continue
+                key = e.name.lower()
+                if key in todo:
+                    st = e.stat()
+                    for w in list(todo[key]):
+                        same_size = int(w.get("size", -1)) == st.st_size
+                        same_time = abs(st.st_mtime * 1000 - float(w.get("mtime", 0))) < 3000
+                        if same_size and same_time:
+                            found[w["name"]] = e.path
+                            todo[key].remove(w)
+                            if not todo[key]:
+                                del todo[key]
+                            break
+            except OSError:
+                pass
+        return subdirs
+
+    home = os.path.expanduser("~")
+    shallow = list(dict.fromkeys(list(reversed(STATE.get("known_dirs", []))) + blender_recent_dirs()))
+    for d in shallow:
+        if not todo:
+            return found
+        check_dir(d)
+    roots = [os.path.join(home, n) for n in ("Desktop", "Downloads", "Documents", "OneDrive\\Desktop", "OneDrive\\Documents")]
+    roots += [d for d in shallow]          # also look one level deeper around known folders
+    roots += [home]
+    seen = set()
+    for root in roots:
+        if not todo or time.time() - t0 > budget_sec:
+            break
+        level = [root]
+        for depth in range(4 if root != home else 2):
+            nxt = []
+            for d in level:
+                if not todo or time.time() - t0 > budget_sec:
+                    break
+                if d in seen:
+                    continue
+                seen.add(d)
+                nxt += check_dir(d)
+            level = nxt
+    return found
+
+
+DROPZONE_PROC = None
+
+DROPZONE_PS = r"""
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$port = __PORT__
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'BLND//CRUNCH :: DROP ZONE'
+$f.TopMost = $true
+$f.FormBorderStyle = 'FixedToolWindow'
+$f.StartPosition = 'CenterScreen'
+$f.ClientSize = New-Object System.Drawing.Size(300, 170)
+$f.BackColor = [System.Drawing.Color]::FromArgb(18, 18, 22)
+$f.AllowDrop = $true
+$l = New-Object System.Windows.Forms.Label
+$l.Dock = 'Fill'
+$l.TextAlign = 'MiddleCenter'
+$l.AllowDrop = $true
+$l.ForeColor = [System.Drawing.Color]::FromArgb(255, 154, 46)
+$l.Font = New-Object System.Drawing.Font('Consolas', 11, [System.Drawing.FontStyle]::Bold)
+$idle = "DROP .BLEND FILES`nOR FOLDERS HERE`n`n(this window stays on top)"
+$l.Text = $idle
+$f.Controls.Add($l)
+$t = New-Object System.Windows.Forms.Timer
+$t.Interval = 2500
+$t.Add_Tick({ $l.Text = $idle; $l.ForeColor = [System.Drawing.Color]::FromArgb(255, 154, 46); $t.Stop() })
+$enter = { param($s, $e) if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = 'Copy' } }
+$drop = {
+  param($s, $e)
+  $p = @($e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop))
+  $body = @{ paths = $p } | ConvertTo-Json -Compress
+  try {
+    $r = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/queue/add" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+    $n = @($r.added).Count
+    if ($n -gt 0) { $l.ForeColor = [System.Drawing.Color]::FromArgb(74, 222, 128); $l.Text = "+ $n FILE(S) ADDED!" }
+    else { $l.ForeColor = [System.Drawing.Color]::FromArgb(250, 204, 21); $l.Text = "NO .BLEND FILES FOUND" }
+  } catch {
+    $l.ForeColor = [System.Drawing.Color]::FromArgb(248, 113, 113); $l.Text = "SERVER NOT RUNNING"
+  }
+  $t.Stop(); $t.Start()
+}
+$f.Add_DragEnter($enter); $l.Add_DragEnter($enter)
+$f.Add_DragDrop($drop);   $l.Add_DragDrop($drop)
+[void]$f.ShowDialog()
+"""
+
+
+def open_dropzone(port):
+    global DROPZONE_PROC
+    if DROPZONE_PROC is not None and DROPZONE_PROC.poll() is None:
+        return False   # already open
+    import base64
+    script = DROPZONE_PS.replace("__PORT__", str(int(port)))
+    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    DROPZONE_PROC = subprocess.Popen(
+        ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return True
+
+
+def split_extra(job):
+    """Split FLAGS into Blender args and script args.
+    Everything after '--' is ignored by Blender, so if it was placed before -a
+    (old behaviour) Blender opened the file and rendered nothing."""
+    extra = (job.get("extra_args") or "").strip().split()
+    if "--" in extra:
+        i = extra.index("--")
+        return extra[:i], extra[i:]
+    return extra, []
+
+
+def build_command(blender_exe, job, factory_startup=False, start_override=None):
+    cmd = [blender_exe]
+    if factory_startup:
+        cmd.append("--factory-startup")
+    cmd += ["-b", job["blend_path"]]
+
+    mode = job.get("render_mode") or "scene"
+
+    # Pure SCENE DEFAULT (-a): zero overrides from UI, render 100% as saved in .blend.
+    # On auto-resume only the start frame changes (-s), nothing else is overridden.
+    if mode == "scene":
+        py_bits = ["import bpy", "s=bpy.context.scene", "print('__BLND_RANGE__', s.frame_start, s.frame_end, s.frame_step, flush=True)"]
+        if job.get("skip_existing"):
+            py_bits.append("s.render.use_overwrite = False")
+        cmd += ["--python-expr", "; ".join(py_bits)]
+        pre, post = split_extra(job)
+        cmd += pre
+        if start_override is not None:
+            cmd += ["-s", str(int(start_override))]
+        cmd += ["-a"] + post
+        return cmd
+
+    sc_name = (job.get("scene_name") or "").strip()
+    if sc_name:
+        cmd += ["-S", sc_name]
+
+    eng = (job.get("engine") or "SCENE").upper()
+    if eng in ("CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"):
+        cmd += ["-E", eng]
+
+    fmt = (job.get("format_override") or "SCENE").upper()
+    if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP"):
+        cmd += ["-F", fmt]
+
+    out_path = (job.get("output_path") or "").strip()
+    if out_path:
+        cmd += ["-o", out_path]
+
+    py_parts = []
+    if job.get("skip_existing"):
+        py_parts.append("bpy.context.scene.render.use_overwrite = False")
+    smp = int(job.get("samples") or 0)
+    if smp > 0:
+        py_parts.append(
+            f"s=bpy.context.scene; "
+            f"(setattr(s.cycles,'samples',{smp}) if hasattr(s,'cycles') else None); "
+            f"(setattr(s.eevee,'taa_render_samples',{smp}) if hasattr(s,'eevee') else None)"
+        )
+    if py_parts:
+        cmd += ["--python-expr", "import bpy; " + "; ".join(py_parts)]
+
+    pre, post = split_extra(job)
+    cmd += pre
+
+    if mode == "single":
+        sf = int(job.get("single_frame", 1))
+        cmd += ["-f", str(sf)]
+    else:
+        s = int(start_override if start_override is not None else job.get("frame_start", 1))
+        e = int(job.get("frame_end", 250))
+        j = max(1, int(job.get("frame_step", 1)))
+        cmd += ["-s", str(s), "-e", str(e), "-j", str(j), "-a"]
+    return cmd + post
+
+
+def fmt_cmd(cmd, shell="cmd"):
+    parts = [f'"{c}"' if (" " in c or ";" in c or "&" in c or "(" in c) else c for c in cmd]
+    if shell == "ps":
+        return "& " + " ".join(parts)
+    return " ".join(parts)
+
+
+FRA_RE = re.compile(r"Fra:\s*(-?\d+)")
+SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
+SKIP_RE = re.compile(r"skipping existing frame", re.I)
+APPEND_RE = re.compile(r"Append frame\s+(-?\d+)")          # FFMPEG video output
+SAMPLE_RE = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")  # Cycles "Sample 5/128", EEVEE "Rendering 5 / 64 samples"
+RANGE_RE = re.compile(r"__BLND_RANGE__\s+(-?\d+)\s+(-?\d+)\s+(\d+)")
+
+
+def new_progress(f_start, f_end, total):
+    return {
+        "current_frame": f_start,
+        "frame_start": f_start,
+        "frame_end": f_end,
+        "frames_done": 0,       # rendered + skipped
+        "frames_rendered": 0,   # actually rendered this run
+        "frames_skipped": 0,    # already existed on disk
+        "frames_total": total,
+        "frames_left": total,
+        "frame_fraction": 0.0,  # sample progress of the current frame 0..1
+        "percent": 0.0,
+        "elapsed_sec": 0.0,
+        "avg_sec": 0.0,
+        "eta_sec": 0.0,
+        "last_saved": "",
+        "job_index": 0,
+        "job_count": 0,
+        "started_at": time.time(),
+    }
+
+
+def recalc_progress(p, done_set, render_times, job_start_ts):
+    """Single place where all numbers shown in the UI are computed."""
+    total = max(1, p["frames_total"])
+    done = min(total, len(done_set))
+    p["frames_done"] = done
+    p["frames_left"] = max(0, total - done)
+    p["frames_rendered"] = len(render_times)
+    p["elapsed_sec"] = time.time() - job_start_ts
+    # Average only over frames that were really rendered (skipped frames and
+    # Blender start-up/scene loading time no longer distort it).
+    if render_times:
+        recent = render_times[-12:]
+        p["avg_sec"] = sum(recent) / len(recent)
+    frac = p["frame_fraction"] if p["frames_left"] > 0 else 0.0
+    p["percent"] = min(100.0, (done + frac) / total * 100.0)
+    if p["avg_sec"] > 0:
+        p["eta_sec"] = max(0.0, (p["frames_left"] - frac) * p["avg_sec"])
+    else:
+        p["eta_sec"] = 0.0
+
+
+def ticker():
+    # Keeps ELAPSED / ETA moving even when Blender prints nothing for a while
+    while True:
+        time.sleep(1.0)
+        with STATE_LOCK:
+            running = STATE["status"] == "running"
+            if running:
+                p = STATE["progress"]
+                p["elapsed_sec"] = time.time() - p.get("started_at", time.time())
+        if running:
+            push_state(force=False)
+
+
+def render_worker():
+    global ACTIVE_PROC, ABORT_FLAG, CANCEL_POST_FLAG
+    ABORT_FLAG = False
+    CANCEL_POST_FLAG = False
+    with STATE_LOCK:
+        STATE["status"] = "running"
+        STATE["countdown_sec"] = 0
+        # Snapshot of the jobs to run. Each job is attempted ONCE per launch.
+        # (Old version picked "error" jobs again and again -> endless loop on a
+        # missing/broken .blend.)
+        run_ids = [j["id"] for j in STATE["queue"] if j.get("enabled") and j.get("status") in ("ready", "error", "probing")]
+    push_state()
+    push_log("========================================================", "sys")
+    push_log(">>> BLND//CRUNCH :: RENDER QUEUE EXECUTION INITIATED <<<", "sys")
+    push_log("========================================================", "sys")
+    if not run_ids:
+        push_log("[WARN] No enabled jobs in queue to render! (press RESET on done jobs to render them again)", "warn")
+
+    for job_index, job_id in enumerate(run_ids, 1):
+        if ABORT_FLAG:
+            break
+        with STATE_LOCK:
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            if not job or not job.get("enabled"):
+                continue
+            missing = not os.path.exists(job["blend_path"])
+            if missing:
+                job["status"] = "error"
+        if missing:
+            push_log(f"[ERROR] .blend file not found: {job['blend_path']}", "err")
+            push_state()
+            continue
+        with STATE_LOCK:
+            job["status"] = "running"
+            STATE["active_job_id"] = job_id
+            blender_exe = STATE["blender_exe"]
+            auto_retry = STATE["auto_retry"]
+            factory_startup = STATE["factory_startup"]
+            is_single = (job.get("render_mode") == "single")
+            is_scene = (job.get("render_mode") or "scene") == "scene"
+            f_start = int(job.get("single_frame", 1) if is_single else job.get("frame_start", 1))
+            f_end = int(job.get("single_frame", 1) if is_single else job.get("frame_end", 250))
+            f_step = 1 if is_single else max(1, int(job.get("frame_step", 1)))
+            total_frames = 1 if is_single else max(1, ((f_end - f_start) // f_step) + 1)
+            STATE["progress"] = new_progress(f_start, f_end, total_frames)
+            STATE["progress"]["job_index"] = job_index
+            STATE["progress"]["job_count"] = len(run_ids)
+        push_state()
+
+        if not os.path.exists(blender_exe):
+            push_log(f"[FATAL] Blender executable not found: {blender_exe}", "err")
+            with STATE_LOCK:
+                job["status"] = "error"
+            break
+
+        attempts = 0
+        max_attempts = 3 if auto_retry else 1
+        resume_from = None
+        job_start_ts = time.time()
+        done_set = set()        # frames finished (rendered or skipped)
+        render_times = []       # seconds per really rendered frame
+        success = False
+
+        while attempts < max_attempts and not ABORT_FLAG:
+            attempts += 1
+            cmd = build_command(blender_exe, job, factory_startup=factory_startup,
+                                start_override=None if is_single else resume_from)
+            push_log(f"[JOB {job_index}/{len(run_ids)} {job['name']}] Attempt {attempts}/{max_attempts}", "sys")
+            push_log("$ " + fmt_cmd(cmd, "cmd"), "cmd")
+
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                ACTIVE_PROC = proc
+            except Exception as e:
+                push_log(f"[SPAWN ERR] {e}", "err")
+                break
+
+            cur_frame = None
+            frame_t0 = None
+
+            for raw_line in proc.stdout:
+                if ABORT_FLAG:
+                    break
+                line = raw_line.rstrip("\r\n")
+                if not line:
+                    continue
+
+                m_rng = RANGE_RE.search(line)
+                if m_rng:
+                    rs, re_, rj = int(m_rng.group(1)), int(m_rng.group(2)), max(1, int(m_rng.group(3)))
+                    if resume_from is None:   # first run: real range from the .blend
+                        f_start, f_end, f_step = rs, re_, rj
+                        total_frames = max(1, ((f_end - f_start) // f_step) + 1)
+                        with STATE_LOCK:
+                            job["frame_start"], job["frame_end"], job["frame_step"] = f_start, f_end, f_step
+                            p = STATE["progress"]
+                            p["frame_start"], p["frame_end"], p["frames_total"] = f_start, f_end, total_frames
+                            recalc_progress(p, done_set, render_times, job_start_ts)
+                        push_state()
+                    continue
+
+                m_fra = FRA_RE.search(line)
+                m_smp = SAMPLE_RE.search(line) if m_fra else None
+                is_sample_spam = bool(m_smp) or ("Fra:" in line and "Remaining:" in line)
+
+                lvl = "info"
+                if "Saved:" in line or "Append frame" in line:
+                    lvl = "ok"
+                elif SKIP_RE.search(line):
+                    lvl = "warn"
+                elif "Error" in line or "Traceback" in line or "EXCEPTION" in line:
+                    lvl = "err"
+                elif line.startswith("Fra:"):
+                    lvl = "fra"
+                if not is_sample_spam:
+                    push_log(line, lvl)
+
+                important = False
+                with STATE_LOCK:
+                    p = STATE["progress"]
+                    if m_fra:
+                        cf = int(m_fra.group(1))
+                        if cf != cur_frame:
+                            cur_frame = cf
+                            frame_t0 = time.time()
+                            p["frame_fraction"] = 0.0
+                        p["current_frame"] = cf
+                        if m_smp:
+                            a_, b_ = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
+                            p["frame_fraction"] = min(0.99, a_ / b_)
+
+                    if SKIP_RE.search(line):
+                        # Frame already on disk -> counts as done, but not in the average
+                        fr = cur_frame
+                        m_num = re.findall(r"(\d+)\D*$", line)
+                        if m_num:
+                            try:
+                                fr = int(m_num[-1])
+                            except ValueError:
+                                pass
+                        if fr is None:
+                            fr = -1_000_000 - len(done_set)
+                        done_set.add(fr)
+                        p["frames_skipped"] += 1
+                        important = True
+
+                    m_sav = SAVED_RE.search(line)
+                    m_app = APPEND_RE.search(line)
+                    if m_sav or m_app:
+                        fr = int(m_app.group(1)) if m_app else cur_frame
+                        if fr not in done_set:
+                            done_set.add(fr)
+                            if frame_t0 is not None:
+                                render_times.append(time.time() - frame_t0)
+                        if m_sav:
+                            p["last_saved"] = os.path.basename(m_sav.group(1))
+                        job["last_frame"] = fr
+                        p["frame_fraction"] = 0.0
+                        frame_t0 = time.time()   # next frame's timer starts now
+                        important = True
+
+                    recalc_progress(p, done_set, render_times, job_start_ts)
+                push_state(force=important)
+
+                # Addons like Substance 3D spawn child processes that inherit the stdout pipe,
+                # so `for raw_line in proc.stdout` would block forever after `Blender quit`.
+                if line.strip() == "Blender quit":
+                    break
+
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                rc = 0
+            ACTIVE_PROC = None
+
+            if ABORT_FLAG:
+                push_log(f"[ABORTED] Job {job['name']} terminated by user.", "warn")
+                break
+
+            if rc == 0:
+                success = True
+                break
+            push_log(f"[CRASH] Blender exited with code {rc} at frame {cur_frame}", "err")
+            if attempts < max_attempts and not is_single:
+                resume_from = cur_frame if cur_frame is not None else f_start
+                push_log(f"[AUTO-RESUME] Resuming from frame {resume_from} in 3s...", "warn")
+                time.sleep(3)
+
+        with STATE_LOCK:
+            p = STATE["progress"]
+            if ABORT_FLAG:
+                job["status"] = "ready"
+            elif success:
+                job["status"] = "done"
+                p["frames_done"] = p["frames_total"]
+                p["frames_left"] = 0
+                p["percent"] = 100.0
+                p["eta_sec"] = 0.0
+                p["frame_fraction"] = 0.0
+                p["elapsed_sec"] = time.time() - job_start_ts
+            else:
+                job["status"] = "error"
+            STATE["active_job_id"] = None
+        if success:
+            push_log(f"[DONE] {job['name']} :: {p['frames_rendered']} rendered, {p['frames_skipped']} skipped, {int(p['elapsed_sec'])}s", "ok")
+        save_config()
+        push_state()
+
+    with STATE_LOCK:
+        post_action = STATE["post_action"]
+        post_delay = int(STATE["post_delay"])
+        STATE["active_job_id"] = None
+
+    if not ABORT_FLAG and run_ids:
+        push_log(">>> ALL QUEUED RENDER JOBS FINISHED <<<", "ok")
+        if post_action in ("sleep", "shutdown"):
+            with STATE_LOCK:
+                STATE["status"] = "countdown"
+                STATE["countdown_sec"] = post_delay
+            push_state()
+            push_log(f"[POST-ACTION] {post_action.upper()} in {post_delay}s... Click CANCEL to abort!", "warn")
+            for rem in range(post_delay, 0, -1):
+                if CANCEL_POST_FLAG or ABORT_FLAG:
+                    push_log(f"[POST-ACTION] {post_action.upper()} cancelled by user.", "ok")
+                    break
+                with STATE_LOCK:
+                    STATE["countdown_sec"] = rem
+                push_state()
+                time.sleep(1)
+            else:
+                if post_action == "sleep":
+                    subprocess.Popen(
+                        [
+                            "powershell", "-NoProfile", "-Command",
+                            "Add-Type -AssemblyName System.Windows.Forms; "
+                            "[System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"
+                        ],
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                elif post_action == "shutdown":
+                    subprocess.Popen(["shutdown", "/s", "/t", "5"])
+
+    with STATE_LOCK:
+        STATE["status"] = "idle"
+        STATE["countdown_sec"] = 0
+    push_state()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def _send_json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        n = int(self.headers.get("Content-Length", 0))
+        if n <= 0:
+            return {}
+        return json.loads(self.rfile.read(n).decode("utf-8"))
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/" or parsed.path == "/index.html":
+            with open(INDEX_PATH, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if parsed.path == "/api/ping":
+            self._send_json({"app": "BLND_CRUNCH"})
+            return
+
+        if parsed.path == "/api/state":
+            with STATE_LOCK:
+                body = json.dumps(STATE, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if parsed.path == "/api/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            q = queue.Queue(maxsize=200)
+            SSE_CLIENTS.append(q)
+            try:
+                while True:
+                    try:
+                        msg = q.get(timeout=15)
+                        self.wfile.write(msg.encode("utf-8"))
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+            except Exception:
+                pass
+            finally:
+                if q in SSE_CLIENTS:
+                    SSE_CLIENTS.remove(q)
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        global ABORT_FLAG, ACTIVE_PROC, CANCEL_POST_FLAG
+        parsed = urlparse(self.path)
+        body = self._read_json()
+
+        if parsed.path == "/api/browse":
+            res = windows_browse(body.get("mode", "blend_multi"))
+            self._send_json({"result": res})
+            return
+
+        if parsed.path == "/api/queue/add":
+            paths = body.get("paths", [])
+            ids = add_blend_files(paths, auto_probe=True)
+            self._send_json({"added": ids})
+            return
+
+        if parsed.path == "/api/locate":
+            wanted = body.get("files", [])
+            found = locate_files(wanted)
+            missing = [w.get("name") for w in wanted if w.get("name") not in found]
+            ids = add_blend_files(list(found.values()), auto_probe=True) if found else []
+            for name, path in found.items():
+                push_log(f"[DROP] {name} -> {path}", "ok")
+            for name in missing:
+                push_log(f"[DROP] Could not find '{name}' on disk - drop it into the DROP ZONE window instead.", "warn")
+            self._send_json({"added": ids, "found": found, "missing": missing})
+            return
+
+        if parsed.path == "/api/dropzone":
+            port = self.server.server_address[1]
+            opened = open_dropzone(port)
+            self._send_json({"ok": True, "opened": opened})
+            return
+
+        if parsed.path == "/api/queue/probe":
+            jid = body.get("id")
+            if jid:
+                threading.Thread(target=probe_blend, args=(jid,), daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/queue/update":
+            jid = body.get("id")
+            fields = body.get("fields", {})
+            allowed = (
+                "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
+                "scene_name", "samples", "output_path", "engine", "format_override",
+                "skip_existing", "extra_args", "enabled", "status"
+            )
+            with STATE_LOCK:
+                job = next((j for j in STATE["queue"] if j["id"] == jid), None)
+                if job:
+                    for k in allowed:
+                        if k in fields:
+                            job[k] = fields[k]
+            save_config()
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/queue/remove":
+            jid = body.get("id")
+            with STATE_LOCK:
+                STATE["queue"] = [j for j in STATE["queue"] if j["id"] != jid]
+            save_config()
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/queue/reorder":
+            jid = body.get("id")
+            delta = int(body.get("delta", 0))
+            with STATE_LOCK:
+                idx = next((i for i, j in enumerate(STATE["queue"]) if j["id"] == jid), -1)
+                if idx >= 0:
+                    nidx = max(0, min(len(STATE["queue"]) - 1, idx + delta))
+                    STATE["queue"][idx], STATE["queue"][nidx] = STATE["queue"][nidx], STATE["queue"][idx]
+            save_config()
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/queue/clear_done":
+            with STATE_LOCK:
+                STATE["queue"] = [j for j in STATE["queue"] if j.get("status") != "done"]
+            save_config()
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/settings":
+            with STATE_LOCK:
+                if "blender_exe" in body:
+                    STATE["blender_exe"] = body["blender_exe"]
+                if "post_action" in body and body["post_action"] in ("none", "sleep", "shutdown"):
+                    STATE["post_action"] = body["post_action"]
+                if "post_delay" in body:
+                    STATE["post_delay"] = max(5, int(body["post_delay"]))
+                if "auto_retry" in body:
+                    STATE["auto_retry"] = bool(body["auto_retry"])
+                if "factory_startup" in body:
+                    STATE["factory_startup"] = bool(body["factory_startup"])
+            save_config()
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/render/start":
+            with STATE_LOCK:
+                if STATE["status"] in ("running", "countdown", "aborting"):
+                    self._send_json({"ok": False, "msg": "Already running"})
+                    return
+            threading.Thread(target=render_worker, daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/render/abort":
+            ABORT_FLAG = True
+            CANCEL_POST_FLAG = True
+            with STATE_LOCK:
+                if STATE["status"] == "running":
+                    STATE["status"] = "aborting"
+            if ACTIVE_PROC is not None:
+                try:
+                    ACTIVE_PROC.terminate()
+                except Exception:
+                    pass
+            push_state()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/render/cancel_post":
+            CANCEL_POST_FLAG = True
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/open_folder":
+            path = (body.get("path") or "").strip()
+            if path:
+                folder = path if os.path.isdir(path) else os.path.dirname(path)
+                if folder and os.path.exists(folder):
+                    os.startfile(folder)
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/cmd_preview":
+            jid = body.get("id")
+            shell = body.get("shell", "cmd")
+            with STATE_LOCK:
+                bexe = STATE["blender_exe"]
+                fs = STATE["factory_startup"]
+                post_action = STATE["post_action"]
+                post_delay = STATE["post_delay"]
+                if jid == "__ALL__":
+                    jobs = [j for j in STATE["queue"] if j.get("enabled")]
+                else:
+                    job = next((j for j in STATE["queue"] if j["id"] == jid), None)
+                    jobs = [job] if job else []
+            if not jobs:
+                self._send_json({"cmd": ""})
+                return
+            sep = " && " if shell == "cmd" else "; "
+            chain = sep.join(fmt_cmd(build_command(bexe, j, factory_startup=fs), shell) for j in jobs)
+            if jid == "__ALL__" and post_action == "sleep":
+                tail = f"timeout /t {post_delay} && rundll32.exe powrprof.dll,SetSuspendState 0,1,0" if shell == "cmd" else f"Start-Sleep -Seconds {post_delay}; rundll32.exe powrprof.dll,SetSuspendState 0,1,0"
+                chain = chain + sep + tail
+            elif jid == "__ALL__" and post_action == "shutdown":
+                tail = f"shutdown /s /t {post_delay}"
+                chain = chain + sep + tail
+            self._send_json({"cmd": chain})
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+
+class CrunchServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second server silently bind the same port,
+    # so two instances could end up fighting over it. Exclusive bind instead.
+    allow_reuse_address = False
+    daemon_threads = True
+
+
+def instance_alive(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            return json.loads(r.read().decode("utf-8")).get("app") == "BLND_CRUNCH"
+    except Exception:
+        return False
+
+
+def forward_to_instance(port, paths):
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/queue/add",
+        data=json.dumps({"paths": paths}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        r.read()
+
+
+def open_ui(port):
+    url = f"http://127.0.0.1:{port}"
+    for edge in (
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ):
+        if os.path.exists(edge):
+            subprocess.Popen([edge, f"--app={url}", "--window-size=1280,900"])
+            return
+    os.startfile(url)
+
+
+def main():
+    port = 18765
+    initial_blends = []
+    no_ui = False
+    for arg in sys.argv[1:]:
+        if arg.startswith("--port="):
+            port = int(arg.split("=", 1)[1])
+        elif arg == "--no-ui":
+            no_ui = True
+        elif os.path.isdir(arg):
+            initial_blends.append(os.path.abspath(arg))   # folder dropped on the .bat
+        elif arg.lower().endswith(".blend") and os.path.exists(arg):
+            initial_blends.append(os.path.abspath(arg))
+        elif arg.lower().endswith(".blend"):
+            print(f"[WARN] File not found, skipped: {arg}")
+
+    # Single instance: if BLND//CRUNCH is already running, just hand the dropped
+    # files over to it (the old .bat killed the running server - and with it the
+    # progress tracking of a render that was still going).
+    if instance_alive(port):
+        if initial_blends:
+            forward_to_instance(port, initial_blends)
+            print(f"Added {len(initial_blends)} file(s) to the running BLND//CRUNCH queue.")
+        elif not no_ui:
+            open_ui(port)
+        return
+
+    load_config()
+
+    try:
+        server = CrunchServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        print(f"[FATAL] Port {port} is busy ({e}). Close the other program or use --port=XXXXX")
+        input("Press Enter to exit...")
+        return
+
+    if initial_blends:
+        add_blend_files(initial_blends, auto_probe=True)
+
+    push_log("BLND//CRUNCH v0.2.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
+    push_log(f"Listening on http://127.0.0.1:{port}", "info")
+    push_log(f"Blender: {STATE['blender_exe']}", "info")
+    print(f"BLND//CRUNCH server running on http://127.0.0.1:{port}  (close this window to stop it)")
+
+    threading.Thread(target=ticker, daemon=True).start()
+    # The UI is opened only after the server is really listening
+    # (the old .bat waited a fixed 1 second, so the window sometimes showed an error page).
+    if not no_ui:
+        threading.Timer(0.3, open_ui, args=(port,)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if ACTIVE_PROC is not None:
+            try:
+                ACTIVE_PROC.terminate()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()

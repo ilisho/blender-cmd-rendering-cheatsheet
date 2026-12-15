@@ -1,0 +1,4 @@
+# BLND_CRUNCH: personal settings written by the app on each machine
+BLND_CRUNCH/config.json
+__pycache__/
+*.pyc

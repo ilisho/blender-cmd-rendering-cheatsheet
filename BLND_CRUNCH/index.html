@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BLND//CRUNCH v0.2.0 :: CLI RENDER ENGINE</title>
+<style>
+  :root {
+    --bg: #121215;
+    --panel: #1b1b20;
+    --panel2: #222229;
+    --recess: #0e0e11;
+    --border: #34343e;
+    --border-hi: #4a4a58;
+    --orange: #ea7600;
+    --orange-hi: #ff9a2e;
+    --orange-dim: #5e3103;
+    --blue: #265787;
+    --blue-hi: #4ea3ff;
+    --text: #e2e4ea;
+    --muted: #888c99;
+    --green: #4ade80;
+    --red: #f87171;
+    --yellow: #facc15;
+    --font: "Consolas", "Lucida Console", "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 12px;
+    line-height: 1.35;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.14) 0px,
+      rgba(0, 0, 0, 0.14) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    z-index: 999;
+  }
+
+  /* === DEMOSCENE HEADER === */
+  .demo-header {
+    position: relative;
+    height: 92px;
+    background: #0b0b0e;
+    border-bottom: 2px solid var(--orange);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  #demoCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .header-overlay {
+    position: relative;
+    z-index: 2;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px 18px 110px;
+  }
+  .brand-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    color: #fff;
+    text-shadow: 0 0 10px rgba(234, 118, 0, 0.85), 2px 2px 0 #000;
+  }
+  .brand-title span.o { color: var(--orange-hi); }
+  .brand-title span.b { color: var(--blue-hi); }
+  .brand-sub {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: var(--blue-hi);
+    text-shadow: 1px 1px 0 #000;
+    margin-top: 2px;
+  }
+  .header-badges { display: flex; gap: 8px; align-items: center; }
+  .marquee-bar {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 18px;
+    background: rgba(10, 12, 18, 0.88);
+    border-top: 1px solid #2b3545;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    z-index: 3;
+  }
+  .marquee-track {
+    white-space: nowrap;
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: var(--orange-hi);
+    animation: scrollMarquee 28s linear infinite;
+  }
+  @keyframes scrollMarquee {
+    0%   { transform: translateX(100vw); }
+    100% { transform: translateX(-100%); }
+  }
+
+  /* === RETRO BUTTONS & INPUTS === */
+  .btn {
+    background: linear-gradient(180deg, #2d2d36 0%, #1d1d24 100%);
+    color: var(--text);
+    border: 1px solid var(--border-hi);
+    border-bottom-color: #111;
+    border-right-color: #111;
+    padding: 4px 10px;
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: all 0.08s;
+  }
+  .btn:hover { border-color: var(--orange-hi); color: #fff; background: #2d2620; }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-orange {
+    background: linear-gradient(180deg, #ff8c1a 0%, #c95f00 100%);
+    color: #0b0b0e;
+    border: 1px solid #ffb35c;
+    box-shadow: 0 0 12px rgba(234, 118, 0, 0.35);
+  }
+  .btn-orange:hover { background: linear-gradient(180deg, #ffa03b 0%, #e06d00 100%); color: #000; }
+
+  .btn-blue {
+    background: linear-gradient(180deg, #326da8 0%, #1d4369 100%);
+    color: #fff;
+    border: 1px solid var(--blue-hi);
+  }
+  .btn-blue:hover { background: linear-gradient(180deg, #3f82c4 0%, #265787 100%); }
+
+  .btn-red {
+    background: linear-gradient(180deg, #b91c1c 0%, #7f1d1d 100%);
+    color: #fff;
+    border: 1px solid var(--red);
+  }
+  .btn-red:hover { background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%); }
+
+  .btn-sm { padding: 2px 6px; font-size: 10px; }
+
+  input[type="text"], input[type="number"], select {
+    background: var(--recess);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 3px 6px;
+    font-family: var(--font);
+    font-size: 11px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--orange); box-shadow: 0 0 4px rgba(234, 118, 0, 0.4); }
+
+  /* === TOP CONFIG BAR === */
+  .toolbar {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 7px 12px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .field-grp { display: flex; align-items: center; gap: 5px; }
+  .field-lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.7px; }
+  .exe-input { width: 290px; }
+
+  .countdown-bar {
+    display: none;
+    background: #3a1d08;
+    border-bottom: 2px solid var(--orange);
+    padding: 6px 14px;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--orange-hi);
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+
+  /* === MAIN SPLIT === */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .panel-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .panel-head {
+    background: linear-gradient(90deg, #25252d 0%, #1b1b22 100%);
+    border-bottom: 1px solid var(--border);
+    padding: 5px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--orange-hi);
+  }
+  .panel-head .right-tools { display: flex; gap: 6px; align-items: center; }
+
+  /* === QUEUE AREA === */
+  .queue-panel { flex: 1; }
+  .add-bar {
+    padding: 7px 10px;
+    background: #17171c;
+    border-bottom: 1px dashed var(--border-hi);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .paste-input { flex: 1; }
+  .queue-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .empty-state {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    padding: 20px;
+    border: 1px dashed #33333e;
+    max-width: 540px;
+  }
+  .empty-state b { color: var(--orange-hi); }
+
+  .job-card {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--blue-hi);
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .job-card.running { border-left-color: var(--orange-hi); box-shadow: inset 0 0 14px rgba(234, 118, 0, 0.14); }
+  .job-card.done    { border-left-color: var(--green); opacity: 0.78; }
+  .job-card.error   { border-left-color: var(--red); }
+
+  .job-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .job-title-wrap { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .job-name { font-weight: 700; color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job-path { color: var(--muted); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+
+  .badge {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 6px;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+  }
+  .b-ready   { background: #1d2b3a; color: var(--blue-hi); border-color: var(--blue); }
+  .b-probing { background: #2f2612; color: var(--yellow); border-color: #854d0e; }
+  .b-running { background: var(--orange-dim); color: var(--orange-hi); border-color: var(--orange); animation: pulseLed 1s infinite; }
+  .b-done    { background: #122d1e; color: var(--green); border-color: #15803d; }
+  .b-error   { background: #3b1414; color: var(--red); border-color: #b91c1c; }
+  @keyframes pulseLed { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+  .job-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    align-items: center;
+  }
+  .job-grid input[type="number"] { width: 58px; }
+  .job-grid .out-inp { width: 240px; }
+  .job-grid .scene-inp { width: 110px; }
+  .job-grid .extra-inp { width: 120px; }
+
+  /* === PROGRESS & CONSOLE === */
+  .exec-row {
+    flex: 1.25;
+    min-height: 0;
+    display: flex;
+    gap: 10px;
+  }
+  .exec-panel { flex: 1; min-width: 0; }
+  .mascot-panel {
+    width: 190px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    overflow: hidden;
+  }
+  .mascot-stage {
+    flex: 1;
+    width: 100%;
+    background: radial-gradient(circle at 50% 62%, #261b14 0%, #101015 72%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 6px 6px 8px;
+    position: relative;
+    cursor: pointer;
+    min-height: 0;
+  }
+  .mascot-bubble {
+    width: 100%;
+    min-height: 28px;
+    background: #0c0d11;
+    border: 1px solid var(--orange);
+    color: var(--orange-hi);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-align: center;
+    padding: 3px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-shadow: 0 0 6px rgba(234, 118, 0, 0.45);
+  }
+  #mascotCanvas {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    flex: 1;
+    min-height: 0;
+    max-width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .telemetry-bar {
+    padding: 8px 10px;
+    background: #16161b;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .prog-wrap {
+    flex: 1;
+    min-width: 240px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .prog-track {
+    height: 18px;
+    background: var(--recess);
+    border: 1px solid var(--border-hi);
+    position: relative;
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--orange) 0px,
+      var(--orange-hi) 8px,
+      #141418 8px,
+      #141418 11px
+    );
+    transition: width 0.25s ease;
+    box-shadow: 0 0 10px rgba(234, 118, 0, 0.5);
+  }
+  .prog-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
+  }
+  .prog-text span { background: rgba(10,10,14,0.78); padding: 0 8px; }
+  .stat-row { display: flex; gap: 12px; font-size: 10px; color: var(--muted); }
+  .stat-row b { color: var(--blue-hi); }
+  .stat-row b.o { color: var(--orange-hi); }
+
+  .console-box {
+    flex: 1;
+    background: var(--recess);
+    padding: 7px 10px;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.4;
+    user-select: text;
+  }
+  .log-line { white-space: pre-wrap; word-break: break-all; }
+  .log-ts   { color: #525666; margin-right: 6px; }
+  .lvl-sys  { color: var(--orange-hi); font-weight: 700; }
+  .lvl-ok   { color: var(--green); }
+  .lvl-err  { color: var(--red); }
+  .lvl-warn { color: var(--yellow); }
+  .lvl-fra  { color: var(--blue-hi); }
+  .lvl-cmd  { color: #c084fc; }
+  .lvl-info { color: #b8bcc8; }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #101014; }
+  ::-webkit-scrollbar-thumb { background: #343440; border: 1px solid #101014; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--orange); }
+
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 998;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(12, 10, 8, 0.82);
+    border: 3px dashed var(--orange-hi);
+    pointer-events: none;
+  }
+  .drop-overlay.on { display: flex; }
+  .drop-overlay div {
+    color: var(--orange-hi);
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 4px;
+    text-align: center;
+    text-shadow: 0 0 14px rgba(234, 118, 0, 0.8);
+  }
+  .drop-overlay small { display: block; font-size: 11px; letter-spacing: 1px; color: var(--muted); margin-top: 10px; }
+
+  .toast {
+    position: fixed;
+    bottom: 14px;
+    right: 16px;
+    background: #1c1610;
+    border: 1px solid var(--orange);
+    color: var(--orange-hi);
+    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    z-index: 1000;
+    display: none;
+    box-shadow: 0 0 12px rgba(234, 118, 0, 0.4);
+  }
+</style>
+</head>
+<body>
+
+<!-- DEMOSCENE HEADER -->
+<div class="demo-header">
+  <canvas id="demoCanvas"></canvas>
+  <div class="header-overlay">
+    <div>
+      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.2.0</span></div>
+      <div class="brand-sub">CYCLES &amp; EEVEE CLI BATCH RENDERER :: BLENDER EDITION</div>
+    </div>
+    <div class="header-badges">
+      <button class="btn btn-sm" id="btnMusic" onclick="toggleChiptune()">♪ CHIPTUNE: OFF</button>
+      <span class="badge b-ready" id="globalLed">STANDBY</span>
+    </div>
+  </div>
+  <div class="marquee-bar">
+    <div class="marquee-track">
+      &gt;&gt;&gt; BLND//CRUNCH v0.2.0 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
+    </div>
+  </div>
+</div>
+
+<!-- COUNTDOWN BANNER -->
+<div class="countdown-bar" id="countdownBar">
+  <span id="countdownText">POST-RENDER ACTION IN 60s...</span>
+  <button class="btn btn-red btn-sm" onclick="cancelPostAction()">✕ CANCEL SLEEP / SHUTDOWN</button>
+</div>
+
+<!-- TOP CONFIG TOOLBAR -->
+<div class="toolbar">
+  <div class="field-grp">
+    <span class="field-lbl">BLENDER.EXE:</span>
+    <input type="text" id="blenderExe" class="exe-input" onchange="saveSettings()" />
+    <button class="btn btn-sm" onclick="browseExe()">...</button>
+  </div>
+  <div class="field-grp">
+    <span class="field-lbl">AFTER DONE:</span>
+    <select id="postAction" onchange="saveSettings()">
+      <option value="none">DO NOTHING</option>
+      <option value="sleep">SLEEP PC</option>
+      <option value="shutdown">SHUTDOWN PC</option>
+    </select>
+    <input type="number" id="postDelay" min="5" max="3600" style="width:52px;" title="Countdown before sleep/shutdown (seconds)" onchange="saveSettings()" />
+    <span class="field-lbl">SEC</span>
+  </div>
+  <label class="field-grp" style="cursor:pointer;" title="If Blender crashes, restart it from the last frame automatically">
+    <input type="checkbox" id="autoRetry" onchange="saveSettings()" />
+    <span class="field-lbl" style="color:var(--text);">AUTO-RESUME</span>
+  </label>
+  <label class="field-grp" style="cursor:pointer;" title="Run with --factory-startup (no third-party addons, cleaner and faster)">
+    <input type="checkbox" id="factoryStartup" onchange="saveSettings()" />
+    <span class="field-lbl" style="color:var(--text);">--factory-startup</span>
+  </label>
+</div>
+
+<!-- MAIN WORKSPACE -->
+<div class="workspace">
+
+  <!-- QUEUE PANEL -->
+  <div class="panel-box queue-panel">
+    <div class="panel-head">
+      <span>[ 01 // RENDER QUEUE ]</span>
+      <div class="right-tools">
+        <button class="btn btn-blue btn-sm" onclick="browseBlends()">+ ADD .BLEND FILES</button>
+        <button class="btn btn-sm" onclick="openDropZone()" title="Small always-on-top window that accepts dragged files and folders with their full paths (100% reliable)">&#8681; DROP ZONE</button>
+        <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'cmd')" title="Copy the whole queue as one CMD command (&&)">COPY BATCH CMD</button>
+        <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'ps')" title="Copy the whole queue as one PowerShell command">COPY PS</button>
+        <button class="btn btn-sm" onclick="clearDone()">CLEAR DONE</button>
+      </div>
+    </div>
+    <div class="add-bar">
+      <input type="text" id="pastePath" class="paste-input" placeholder="Drag .blend files anywhere into this window, or paste a full path (file or folder) and press Enter..." onkeydown="if(event.key==='Enter') addPastedPath()" />
+      <button class="btn btn-sm" onclick="addPastedPath()">+ ADD PATH</button>
+    </div>
+    <div class="queue-list" id="queueList"></div>
+  </div>
+
+  <!-- PROGRESS, CONSOLE & PIXEL MASCOT ROW -->
+  <div class="exec-row">
+    <div class="panel-box exec-panel">
+      <div class="panel-head">
+        <span>[ 02 // EXECUTION &amp; LIVE CLI STDOUT ]</span>
+        <div class="right-tools">
+          <button class="btn btn-sm" onclick="clearConsole()">CLR LOG</button>
+        </div>
+      </div>
+      <div class="telemetry-bar">
+        <button class="btn btn-orange" id="btnStart" onclick="startRender()">▶ LAUNCH RENDER</button>
+        <button class="btn btn-red" id="btnAbort" onclick="abortRender()" disabled>■ ABORT</button>
+        <div class="prog-wrap">
+          <div class="prog-track">
+            <div class="prog-fill" id="progFill"></div>
+            <div class="prog-text" id="progText">IDLE // 0.0%</div>
+          </div>
+          <div class="stat-row">
+            <span>JOB: <b id="stJob">-</b></span>
+            <span>FRAME: <b class="o" id="stFrame">--</b></span>
+            <span>DONE: <b id="stDone">0/0</b></span>
+            <span>LEFT: <b class="o" id="stLeft">--</b></span>
+            <span>SKIPPED: <b id="stSkip">0</b></span>
+            <span>AVG: <b id="stAvg">--</b></span>
+            <span>ELAPSED: <b id="stElapsed">00:00:00</b></span>
+            <span>ETA: <b class="o" id="stEta">--:--:--</b></span>
+          </div>
+        </div>
+      </div>
+      <div class="console-box" id="consoleBox"></div>
+    </div>
+
+    <!-- PURE-CODE PIXEL ART MASCOT -->
+    <div class="mascot-panel">
+      <div class="panel-head" style="width:100%;justify-content:center;">
+        <span>[ BLND-CHAN ]</span>
+      </div>
+      <div class="mascot-stage" onclick="pokeMascot()" title="Poke her!">
+        <div class="mascot-bubble" id="mascotBubble">READY TO CRUNCH!</div>
+        <canvas id="mascotCanvas" width="50" height="127"></canvas>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast">COPIED!</div>
+<div class="drop-overlay" id="dropOverlay"><div>&#8681; DROP .BLEND FILES &#8681;<small>files are located on disk by name, size and date</small></div></div>
+
+<script>
+// ================= DEMOSCENE CANVAS (BLENDER CUBE + COPPER PLASMA + STARS) =================
+(() => {
+  const canvas = document.getElementById('demoCanvas');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 92;
+  const stars = Array.from({ length: 70 }, () => ({
+    x: Math.random() * 1400,
+    y: Math.random() * 92,
+    s: 0.4 + Math.random() * 1.8,
+    b: Math.random()
+  }));
+
+  const verts = [
+    [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
+    [-1,-1, 1],[1,-1, 1],[1,1, 1],[-1,1, 1]
+  ];
+  const edges = [
+    [0,1],[1,2],[2,3],[3,0],
+    [4,5],[5,6],[6,7],[7,4],
+    [0,4],[1,5],[2,6],[3,7]
+  ];
+
+  function resize() {
+    W = canvas.width = canvas.parentElement.clientWidth;
+    H = canvas.height = canvas.parentElement.clientHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  let t = 0;
+  function draw() {
+    t += 0.025;
+    ctx.fillStyle = '#0b0b0f';
+    ctx.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < 3; i++) {
+      const cy = 36 + Math.sin(t * 1.3 + i * 2.1) * 20;
+      const grad = ctx.createLinearGradient(0, cy - 12, 0, cy + 12);
+      if (i % 2 === 0) {
+        grad.addColorStop(0, 'rgba(234,118,0,0)');
+        grad.addColorStop(0.5, 'rgba(234,118,0,0.22)');
+        grad.addColorStop(1, 'rgba(234,118,0,0)');
+      } else {
+        grad.addColorStop(0, 'rgba(78,163,255,0)');
+        grad.addColorStop(0.5, 'rgba(78,163,255,0.20)');
+        grad.addColorStop(1, 'rgba(78,163,255,0)');
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, cy - 12, W, 24);
+    }
+
+    for (const st of stars) {
+      st.x -= st.s;
+      if (st.x < 0) { st.x = W; st.y = Math.random() * (H - 20); }
+      ctx.fillStyle = st.b > 0.7 ? 'rgba(255,154,46,0.7)' : 'rgba(78,163,255,0.55)';
+      ctx.fillRect(st.x, st.y, st.s > 1.3 ? 2 : 1, 1);
+    }
+
+    const cx = 56, cy = 38, scale = 19;
+    const ax = t * 0.9, ay = t * 1.3, az = t * 0.5;
+    const proj = verts.map(([x, y, z]) => {
+      let x1 = x * Math.cos(ay) - z * Math.sin(ay);
+      let z1 = x * Math.sin(ay) + z * Math.cos(ay);
+      let y2 = y * Math.cos(ax) - z1 * Math.sin(ax);
+      let z2 = y * Math.sin(ax) + z1 * Math.cos(ax);
+      let x3 = x1 * Math.cos(az) - y2 * Math.sin(az);
+      let y3 = x1 * Math.sin(az) + y2 * Math.cos(az);
+      const p = 3.2 / (3.2 - z2 * 0.45);
+      return [cx + x3 * scale * p, cy + y3 * scale * p];
+    });
+
+    ctx.strokeStyle = '#4ea3ff';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (const [a, b] of edges) {
+      ctx.moveTo(proj[a][0], proj[a][1]);
+      ctx.lineTo(proj[b][0], proj[b][1]);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = '#ff9a2e';
+    for (const [px, py] of proj) {
+      ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+    }
+
+    requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+// ================= OPTIONAL 8-BIT KEYGEN CHIPTUNE =================
+let audioCtx = null, chipTimer = null, chipOn = false, stepIdx = 0;
+const notes = [220, 261.63, 329.63, 440, 329.63, 261.63, 196, 246.94, 293.66, 392, 293.66, 246.94, 174.61, 220, 261.63, 349.23];
+function playBeep(freq = 660, dur = 0.04) {
+  if (!chipOn || !audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'square';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(); osc.stop(audioCtx.currentTime + dur);
+}
+function toggleChiptune() {
+  chipOn = !chipOn;
+  const btn = document.getElementById('btnMusic');
+  btn.textContent = chipOn ? '♪ CHIPTUNE: ON' : '♪ CHIPTUNE: OFF';
+  btn.classList.toggle('btn-orange', chipOn);
+  if (chipOn) {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    chipTimer = setInterval(() => {
+      const f = notes[stepIdx % notes.length];
+      playBeep(f, 0.11);
+      if (stepIdx % 4 === 0) playBeep(f * 0.5, 0.14);
+      stepIdx++;
+    }, 145);
+  } else if (chipTimer) {
+    clearInterval(chipTimer);
+    chipTimer = null;
+  }
+}
+
+// ================= APP STATE =================
+let appState = { queue: [], status: 'idle', progress: {} };
+
+// ================= PURE-CODE PIXEL ART MASCOT (BLND-CHAN 30x39) =================
+// Pixel sprite traced from the BLND-CHAN reference art (42x119)
+const MASCOT_PAL = {
+  '.': null,
+  'K': '#0b0a0e', // outline
+  'B': '#26242c', // suit
+  'b': '#3b3842', // suit highlight
+  'g': '#55525e', // suit shine
+  'R': '#5c1a08', // deep hair shadow
+  'D': '#a8400c', // hair shadow
+  'O': '#e8650f', // orange hair / stripes
+  'H': '#ff9a3a', // bright orange
+  'S': '#ffd3b4', // skin
+  's': '#e8a184', // blush / skin shade
+  't': '#a8604c', // mouth / skin dark
+  'W': '#ffffff', // white hair clip / eye shine
+  'Z': '#b3b6c2', // silver zipper
+  'E': '#b05a14', // amber eyes
+};
+
+const MASCOT_BASE = [
+  ".................OOOK.....................",
+  "................HO........................",
+  "...............KOO........................",
+  "................OK..KKKK..................",
+  "................KOEOOOOOOO................",
+  "...............OOOOODDOOOOOK..............",
+  ".............KOOOOOOOOOOHHOOK.............",
+  ".............OOOOOOOOOOOOOOOO.............",
+  "............HOOOOOOOOHHOORWOOO............",
+  "............HHHOHOHOOHHOWWWWWO............",
+  "...........OOOOEHHOOROOOWWOOWOK...........",
+  "........KKOOOOOEOOOOsOOWDWWWWOOO..........",
+  ".........KROOOOROOOOSSOOOEWEOOOOO.........",
+  "..........KOOOOSOOOOSSSSEOOOOOOK..........",
+  "..........OOOOEOSSOSSSSOSOOOROOO..........",
+  "..........OEOOOSSSSSSSSSSSOOsEOEOK........",
+  "..........EROOOSKKKSSSSKKKSOSEOOK.........",
+  "..........KKOOESWEESSSSWEESODDEOK.........",
+  "............ODOSEEESSSSEEESODEEEE.........",
+  "............KDDssSSSSSSSSssODEERE.........",
+  "............EEDSSSSStSStSSSODEEKK.........",
+  "..........KKEEEDDSSSSttSROOODDE...........",
+  "............EEEDDDSSSSStEOODDEEK..........",
+  "............EKODDDDBSREHsORDDK............",
+  "............K.OEKKBBBEsHsOBKKK............",
+  "..............KOKbBBssHsBOK...............",
+  "..............KRBbBHHssgbRBK.KKK..........",
+  "...........KKKBBBBsHHssgbREBKbbbKK........",
+  "..........KbBbbODKsSSSSSbbEOgggggbK.......",
+  "..........KbBgObBsSSSSSSBbbHOgggtbK.......",
+  ".........KbBBbbbsSSSSSSSbbbbOOgbbbK.......",
+  "........KbbBKbbKSSSSSSSSbbbbbbbgbbK.......",
+  ".......KbbRBbbKSSSSSSSSSKRHbbKgbbbK.......",
+  "......KbbHbggKbbSSSSSSSBKggRK.KRbbK.......",
+  ".....KOHHbKggbbgbSSSSbgbttggK.KObbK.......",
+  ".....OHObbbbgbbbbbbbbgbbttggE.KBgbK.......",
+  "....KbHbBBEbbbbbbbbbbbbbgggHE.KbggK.......",
+  "...KbHbBBBEBBBBBBBBbbbbBggHEE.KbHHK.......",
+  "..KRbBgBBBEBBBBBBBBBBBBBBBEEE.KbHHEK......",
+  ".KgBgBKBBKKtBBKBBBBBBBKBBBEE..KbHHEK......",
+  ".KbBBBBKKKKKBBKKKBKKKKBBBEE...KgHgEE......",
+  ".KbHggbKBKKKKKKKBBBKKBBBKK....KbbgK.......",
+  ".KbbbbbKKKKKKBBBssSsKBBBK..K...KbgbK......",
+  "..KbgHbBKKKKKbBBSSSKBBBEK......KbHbK......",
+  "..KBbgbbKKKKBbbBBSSBbbbHK.K....KbbBK......",
+  "...KBgHgKBBBKBRbbSKbbbbbK.......KBBBK.....",
+  "...KBbgbBKBSKBEBBKBbbBEbKK.....KbBBBK.....",
+  "....KBbgbKSSSBRbbZBBbgEK........KbbbK.....",
+  ".....KggsSSSKRObbZbbbbRbKKK.....KbHbK.....",
+  "......KsSSSSBBbbbBbbbbRbK.K.....KbHbK.....",
+  "......KsSSSssObbbBbbbbHbbKss....KbHbK.....",
+  ".......ssSssRbbgbbbbbbbbbbss....KbHbK.....",
+  ".........ssBHbbbbbgbbbbHbSSss...KbbbK.....",
+  ".........ssbRbbbbBbbbbbHBSSss....KbbK.....",
+  ".........KSbbbbbbbbbbbbbBSSbK....KbObK....",
+  "........KBbgBbbbbbbbbbbbgggBBK...KbHbK....",
+  "........KBbRgbbbBBbbbbbbHgbbBK....KHbK....",
+  "........KBgEBbbbbBbbbbbbHgbbBK....KggK....",
+  "........KbbEgBKKbbbbbKbKRBBbBK....KbHK....",
+  ".......KBbgbbK..KKKKK.K.KtbbbBK....KgbK...",
+  ".......KBbbggbK........KbHbbbBE....KgK....",
+  ".......EbbggbbK......KKbgHbbbEE....ssSS...",
+  ".......EEbggbbbK.....KbbgHgbbEE....SSSSK..",
+  ".......EEbbOgbbK.....KbbgHbbHEE....SSSSS..",
+  ".......OEbbHgbbbK....KbbgHbbHOE....SSRSSK.",
+  ".......KEHbHgbbK....KbbbggbbHOEE....SKKSK.",
+  "........EObHgbbbK....KbbbgHbHOEE....SSRsS.",
+  "........EHbHgbbbbK...KbbbgHbHOEE.....KtsS.",
+  "........EHbHgbbbbK....KbbgHbbOEE......KKS.",
+  "........EHbbHbbbbK....KbbgHbbOEE..........",
+  "........EEbbgHbbbK....KbbHgbbOEE..........",
+  ".........EbbgHbbbK....KbbHgbbHEE..........",
+  ".........EHbgbHbK.....KbHbgbbHEE..........",
+  ".........EEbgbbHK......KbbgbbOEE..........",
+  ".........EEbbbbbEK.....EbbbbbOEE..........",
+  "..........EbbbbbBK.....KbbbbbbEE..........",
+  "..........KbbbbbK.......KbbbbbBK..........",
+  "..........KbbbbbK.......KbbbbbBK..........",
+  "..........KBbgbbK.......KbbgbbBK..........",
+  "...........KgbbbK........KbbgbBK..........",
+  "...........KbgbbK........KbbgbBK..........",
+  "...........KbgbbK........KbbgbBK..........",
+  "............KbbK.........KBbbbBBK.........",
+  "............KBBKK.........KBBBBBK.........",
+  "...........KBBK...........KBBBBBBE........",
+  "...........EBBBKK..........KBBBBBE........",
+  "..........EBBBBBK..........KBBBBBEE.......",
+  "..........EBBBBBBK.........KBBBbbBE.......",
+  "..........EBBbBBBK..........KBBbbBEK......",
+  "..........EKbbBBKK..........KBBBbBBK......",
+  "..........K.KbBK.K..........KBBBbBtK......",
+  "..........KKgggBKK..........KKKggbbK......",
+  "..........KbbbbBBK.............KbBbK......",
+  "..........KBbbbBKK...........KKbbbbK......",
+  "...........KbbbK.............KKKbbbK......",
+  "...........KbgK..K..............KgbBK.....",
+  "...........KbbK.................KbbRK.....",
+  "...........KbbK.................KbbtK.....",
+  "...........KbbbKK...............KbbbK.....",
+  "...........KbbK..................KbtK.....",
+  "...........KbbK..................KbbK.....",
+  "............KbK..................KbbK.....",
+  "...........KBbK.K.................KbK.....",
+  "...........KBBK..................KBbtK....",
+  "...........KKbK...................KbbK....",
+  "...........K.KK..................KKKK.....",
+  "...........K.K..K...................KK....",
+  "...........KKK..K..................KBK....",
+  "..........KbKbK.K.................KgbK....",
+  "..........KK.KK.K................KKgbbK...",
+  ".........KbbKBKKK..................KbBK...",
+  "........KbbBbK..KK................KbbbK...",
+  ".......KbbbbbK..KK................KbbbK...",
+  "......KbgbbbKK....................KbbbK...",
+  "......KbbbbK.K....................KbbbbK..",
+  "......KBbbBKK.....................KbggbK..",
+  ".......KKKK........................KbbbK..",
+  "..................................KKBBBK..",
+  "....................................KKK..."
+];
+// face rows (cols 15..26) used for blinking / winking
+const EYE_COL = 15;
+const EYE_OPEN  = { 16: "SKKKSSSSKKKS", 17: "SWEESSSSWEES", 18: "SEEESSSSEEES" };
+const EYE_BLINK = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS" };
+const EYE_WINK  = { 16: "SSSSSSSSKKKS", 17: "SKKKSSSSWEES", 18: "SSSSSSSSEEES" };
+const MASCOT_W = MASCOT_BASE[0].length, MASCOT_H = MASCOT_BASE.length;
+
+let mascotPokeTimer = 0;
+let mascotQuoteIdx = 0;
+const IDLE_QUOTES = [
+  "READY TO CRUNCH!",
+  "DROP A .BLEND!",
+  "DON'T FORGET CTRL+S!",
+  "GREETZ TO ILISHO!",
+  "DELETE DEFAULT CUBE?"
+];
+const RUN_QUOTES = [
+  "OPTIX GO BRRR!",
+  "CRUNCHING FRAMES!",
+  "ZERO GUI OVERHEAD!",
+  "HOLD ON, RENDERING!"
+];
+
+function pokeMascot() {
+  playBeep(980, 0.05);
+  setTimeout(() => playBeep(1320, 0.06), 60);
+  mascotPokeTimer = 45;
+  mascotQuoteIdx = (mascotQuoteIdx + 1) % IDLE_QUOTES.length;
+  updateMascotBubble(true);
+}
+
+function updateMascotBubble(poked = false) {
+  const el = document.getElementById('mascotBubble');
+  if (!el) return;
+  const st = appState.status || 'idle';
+  const p = appState.progress || {};
+  if (poked) {
+    el.textContent = IDLE_QUOTES[mascotQuoteIdx];
+    return;
+  }
+  if (st === 'running') {
+    el.textContent = (p.frames_left > 0) ? `${p.frames_left} FRAMES LEFT!` : RUN_QUOTES[mascotQuoteIdx % RUN_QUOTES.length];
+  } else if (st === 'countdown') {
+    el.textContent = `${(appState.post_action || 'sleep').toUpperCase()} IN ${appState.countdown_sec}s...`;
+  } else if (p.percent >= 100) {
+    el.textContent = "ALL DONE! ★";
+  } else {
+    el.textContent = IDLE_QUOTES[mascotQuoteIdx];
+  }
+}
+
+(() => {
+  const cv = document.getElementById('mascotCanvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  let tick = 0;
+
+  function drawMascot() {
+    tick++;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+
+    const st = appState.status || 'idle';
+    const isRun = st === 'running';
+    const isDone = st === 'idle' && (appState.progress && appState.progress.percent >= 100);
+    const isPoked = mascotPokeTimer > 0;
+    if (mascotPokeTimer > 0) mascotPokeTimer--;
+
+    // bob: energetic while rendering, hop when done/poked, slow breathing when idle
+    let bobY = 0;
+    if (isRun) bobY = (Math.floor(tick / 8) % 2 === 0) ? 0 : -1;
+    else if (isDone || isPoked) bobY = (Math.floor(tick / 6) % 2 === 0) ? 0 : -2;
+    else bobY = (Math.floor(tick / 30) % 2 === 0) ? 0 : 1;
+
+    const ox = 4;
+    const oy = 4 + bobY;
+
+    // ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(ox + 8, 4 + MASCOT_H - 2, MASCOT_W - 12, 3);
+
+    const blinking = !isPoked && (tick % 180 > 172);
+    const eyes = isPoked ? EYE_WINK : blinking ? EYE_BLINK : null;
+    const ahogeShift = (Math.floor(tick / (isRun ? 6 : 18)) % 2 === 0) ? 0 : 1;
+
+    for (let r = 0; r < MASCOT_H; r++) {
+      let row = MASCOT_BASE[r];
+      if (r < 4 && ahogeShift) row = "." + row.slice(0, -1);       // ahoge wiggle
+      if (eyes && eyes[r]) row = row.slice(0, EYE_COL) + eyes[r] + row.slice(EYE_COL + eyes[r].length);
+      for (let c = 0; c < row.length; c++) {
+        const col = MASCOT_PAL[row[c]];
+        if (!col) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(ox + c, oy + r, 1, 1);
+      }
+    }
+
+    // suit stripes pulse while rendering
+    if (isRun && Math.floor(tick / 10) % 2 === 0) {
+      ctx.fillStyle = 'rgba(255,170,80,0.35)';
+      for (let r = 26; r < MASCOT_H; r++) {
+        const row = MASCOT_BASE[r];
+        for (let c = 0; c < row.length; c++) if (row[c] === 'O' || row[c] === 'H') ctx.fillRect(ox + c, oy + r, 1, 1);
+      }
+    }
+
+    // orbiting sparks
+    if (isRun || isDone || isPoked) {
+      const n = isRun ? 5 : 3;
+      for (let i = 0; i < n; i++) {
+        const ang = tick * (isRun ? 0.07 : 0.05) + (i * Math.PI * 2) / n;
+        const sx = Math.round(ox + MASCOT_W / 2 + Math.cos(ang) * (MASCOT_W / 2 + 1));
+        const sy = Math.round(oy + 30 + Math.sin(ang) * 26);
+        ctx.fillStyle = isDone ? (i % 2 ? '#4ade80' : '#ff9f38') : (i % 2 ? '#4ea3ff' : '#ff9f38');
+        ctx.fillRect(sx, sy, 1, 1);
+        if (tick % 6 < 3) { ctx.fillRect(sx - 1, sy, 1, 1); ctx.fillRect(sx + 1, sy, 1, 1); ctx.fillRect(sx, sy - 1, 1, 1); ctx.fillRect(sx, sy + 1, 1, 1); }
+      }
+    }
+
+    if (tick % 40 === 0 && !isPoked) updateMascotBubble(false);
+    requestAnimationFrame(drawMascot);
+  }
+  drawMascot();
+})();
+
+// ================= APP API =================
+
+function fmtTime(sec) {
+  if (!sec || sec <= 0 || !isFinite(sec)) return '00:00:00';
+  const s = Math.floor(sec);
+  const h = String(Math.floor(s / 3600)).padStart(2, '0');
+  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${h}:${m}:${ss}`;
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.style.display = 'none', 2000);
+}
+
+async function api(url, body = null) {
+  const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const r = await fetch(url, opts);
+  return r.json();
+}
+
+function appendLog(entry) {
+  const box = document.getElementById('consoleBox');
+  const div = document.createElement('div');
+  div.className = `log-line lvl-${entry.level || 'info'}`;
+  div.innerHTML = `<span class="log-ts">[${entry.ts}]</span>`;
+  div.appendChild(document.createTextNode(entry.text));
+  box.appendChild(div);
+  if (box.childNodes.length > 500) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearConsole() {
+  document.getElementById('consoleBox').innerHTML = '';
+}
+
+let lastQueueSig = null;
+let progAnchor = { at: 0, running: false };
+
+function renderProgress() {
+  const st = appState;
+  const p = st.progress || {};
+  const isRunning = st.status === 'running';
+  const drift = isRunning ? (performance.now() - progAnchor.at) / 1000 : 0;
+  const pct = Math.min(100, p.percent || 0);
+  document.getElementById('progFill').style.width = `${pct.toFixed(1)}%`;
+  const left = p.frames_left ?? Math.max(0, (p.frames_total || 0) - (p.frames_done || 0));
+  let txt;
+  if (isRunning) txt = `RENDERING FRA ${p.current_frame ?? '-'} // ${p.frames_done || 0}/${p.frames_total || 0} // ${left} LEFT // ${pct.toFixed(1)}%`;
+  else if (st.status === 'aborting') txt = 'ABORTING...';
+  else if (st.status === 'countdown') txt = `COMPLETED // ${(st.post_action || '').toUpperCase()} IN ${st.countdown_sec}s`;
+  else if (pct >= 100) txt = `COMPLETED // ${p.frames_total || 0} FRAMES // 100%`;
+  else if (p.frames_done) txt = `STOPPED // ${p.frames_done}/${p.frames_total} // ${pct.toFixed(1)}%`;
+  else txt = 'IDLE // 0.0%';
+  document.getElementById('progText').innerHTML = `<span>${txt}</span>`;
+
+  document.getElementById('stJob').textContent = p.job_count ? `${p.job_index}/${p.job_count}` : '-';
+  document.getElementById('stFrame').textContent = p.frames_total ? `${p.current_frame} (${p.frame_start}..${p.frame_end})` : '--';
+  document.getElementById('stDone').textContent = `${p.frames_done || 0}/${p.frames_total || 0}`;
+  document.getElementById('stLeft').textContent = p.frames_total ? String(left) : '--';
+  document.getElementById('stSkip').textContent = String(p.frames_skipped || 0);
+  document.getElementById('stAvg').textContent = p.avg_sec ? `${p.avg_sec.toFixed(1)}s/frame` : '--';
+  document.getElementById('stElapsed').textContent = fmtTime((p.elapsed_sec || 0) + drift);
+  const eta = p.eta_sec ? Math.max(0, p.eta_sec - drift) : 0;
+  document.getElementById('stEta').textContent = isRunning
+    ? (p.avg_sec ? fmtTime(eta) : 'measuring...')
+    : (pct >= 100 ? '00:00:00' : '--:--:--');
+}
+setInterval(() => { if (appState.status === 'running') renderProgress(); }, 500);
+
+function renderState(st) {
+  appState = st;
+  const exeEl = document.getElementById('blenderExe');
+  if (document.activeElement !== exeEl) exeEl.value = st.blender_exe || '';
+  document.getElementById('postAction').value = st.post_action || 'none';
+  const delayEl = document.getElementById('postDelay');
+  if (document.activeElement !== delayEl) delayEl.value = st.post_delay || 60;
+  document.getElementById('autoRetry').checked = !!st.auto_retry;
+  document.getElementById('factoryStartup').checked = !!st.factory_startup;
+
+  const cdBar = document.getElementById('countdownBar');
+  if (st.status === 'countdown' && st.countdown_sec > 0) {
+    cdBar.style.display = 'flex';
+    document.getElementById('countdownText').textContent = `>>> ${st.post_action.toUpperCase()} PC IN ${st.countdown_sec}s <<<`;
+  } else {
+    cdBar.style.display = 'none';
+  }
+
+  const isRunning = st.status === 'running' || st.status === 'aborting' || st.status === 'countdown';
+  document.getElementById('btnStart').disabled = isRunning;
+  document.getElementById('btnAbort').disabled = !isRunning;
+
+  const led = document.getElementById('globalLed');
+  led.className = 'badge ' + (isRunning ? 'b-running' : 'b-ready');
+  led.textContent = st.status === 'countdown' ? 'COUNTDOWN' : isRunning ? 'CRUNCHING' : 'STANDBY';
+
+  // remember when this snapshot arrived, so ELAPSED/ETA can tick smoothly between updates
+  progAnchor = { at: performance.now(), running: st.status === 'running' };
+  renderProgress();
+
+  const list = document.getElementById('queueList');
+  // Re-build the queue cards ONLY when the queue really changed. The old code rebuilt
+  // them on every Blender line, so dropdowns closed by themselves and button clicks got lost.
+  const qSig = JSON.stringify(st.queue || []);
+  if (qSig === lastQueueSig) return;
+  if (!st.queue || st.queue.length === 0) {
+    lastQueueSig = qSig;
+    list.innerHTML = `<div class="empty-state">
+      Queue is empty.<br><br>
+      <b>Drag .blend files right into this window</b>,<br>
+      press <b>[+ ADD .BLEND FILES]</b>, use the <b>[&#8681; DROP ZONE]</b>,<br>
+      or drag files / folders onto <b>BLND_CRUNCH.bat</b>.
+    </div>`;
+    return;
+  }
+
+  const ae = document.activeElement;
+  if (ae && list.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT')) {
+    return;   // don't yank the field the user is typing in; we'll rebuild on the next change
+  }
+  lastQueueSig = qSig;
+
+  const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+
+  list.innerHTML = st.queue.map((j, idx) => {
+    const bClass = j.status === 'running' ? 'b-running' : j.status === 'done' ? 'b-done' : j.status === 'error' ? 'b-error' : j.status === 'probing' ? 'b-probing' : 'b-ready';
+    const mode = j.render_mode || 'scene';
+    const isSingle = mode === 'single';
+    const isScene = mode === 'scene';
+    const scenes = (j.scenes_list && j.scenes_list.length) ? j.scenes_list : (j.scene_name ? [j.scene_name] : []);
+    const sceneControl = scenes.length > 0
+      ? `<select class="scene-inp" onchange="updJob('${j.id}', {scene_name: this.value})" title="Scene to render (-S)">
+           <option value="" ${!j.scene_name?'selected':''}>(active)</option>
+           ${scenes.map(sc => `<option value="${esc(sc)}" ${j.scene_name===sc?'selected':''}>${esc(sc)}</option>`).join('')}
+         </select>`
+      : `<input type="text" class="scene-inp" value="${esc(j.scene_name)}" placeholder="(active)" onchange="updJob('${j.id}', {scene_name: this.value})" title="Scene name (-S)" />`;
+
+    const frameControls = isSingle
+      ? `<div class="field-grp"><span class="field-lbl">FRAME (-f):</span><input type="number" value="${j.single_frame ?? j.frame_start}" onchange="updJob('${j.id}', {single_frame: +this.value})" /></div>`
+      : isScene
+        ? `<span class="badge b-done" style="opacity:0.9;">FROM .BLEND (${j.res && j.res !== '?' ? `${j.frame_start}-${j.frame_end}` : 'AUTO'})</span>`
+        : `<div class="field-grp"><span class="field-lbl">START:</span><input type="number" value="${j.frame_start}" onchange="updJob('${j.id}', {frame_start: +this.value})" /></div>
+           <div class="field-grp"><span class="field-lbl">END:</span><input type="number" value="${j.frame_end}" onchange="updJob('${j.id}', {frame_end: +this.value})" /></div>
+           <div class="field-grp"><span class="field-lbl">STEP:</span><input type="number" min="1" value="${j.frame_step}" onchange="updJob('${j.id}', {frame_step: Math.max(1, +this.value)})" /></div>`;
+
+    return `
+      <div class="job-card ${j.status}">
+        <div class="job-top">
+          <div class="job-title-wrap">
+            <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="updJob('${j.id}', {enabled: this.checked})" title="Include in queue" />
+            <span class="badge ${bClass}">${j.status}</span>
+            <span class="job-name">${esc(j.name)}</span>
+            <span class="job-path" title="${esc(j.blend_path)}">${esc(j.blend_path)}</span>
+            <span class="badge b-ready" style="opacity:0.85;">${esc(j.res || '?')} ${esc(j.format || '')}</span>
+          </div>
+          <div style="display:flex;gap:4px;">
+            <button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" title="Clear all overrides: render exactly as saved in the .blend (-a)">DEFAULT</button>
+            <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Re-read scenes / frames / samples from the .blend">PROBE</button>
+            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy CMD command">CMD</button>
+            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy PowerShell command">PS</button>
+            ${j.status === 'done' || j.status === 'error' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})">RESET</button>` : ''}
+            <button class="btn btn-sm" onclick="reorderJob('${j.id}', -1)" ${idx === 0 ? 'disabled' : ''}>▲</button>
+            <button class="btn btn-sm" onclick="reorderJob('${j.id}', 1)" ${idx === st.queue.length - 1 ? 'disabled' : ''}>▼</button>
+            <button class="btn btn-red btn-sm" onclick="removeJob('${j.id}')">✕</button>
+          </div>
+        </div>
+        <div class="job-grid">
+          <div class="field-grp">
+            <span class="field-lbl">MODE:</span>
+            <select onchange="updJob('${j.id}', {render_mode: this.value})">
+              <option value="scene" ${isScene?'selected':''}>SCENE DEFAULT (-a)</option>
+              <option value="anim" ${mode==='anim'?'selected':''}>CUSTOM RANGE (-s/-e)</option>
+              <option value="single" ${isSingle?'selected':''}>1 FRAME (-f)</option>
+            </select>
+          </div>
+          ${frameControls}
+          <div class="field-grp"><span class="field-lbl">SCENE (-S):</span>${sceneControl}</div>
+          <div class="field-grp">
+            <span class="field-lbl">SAMPLES:</span>
+            <input type="number" min="0" value="${j.samples || 0}" placeholder="${j.scene_samples || 0}" title="0 = use scene value (${j.scene_samples || '?'})" onchange="updJob('${j.id}', {samples: Math.max(0, +this.value)})" />
+          </div>
+          <div class="field-grp">
+            <span class="field-lbl">ENGINE:</span>
+            <select onchange="updJob('${j.id}', {engine: this.value})">
+              <option value="SCENE" ${j.engine==='SCENE'?'selected':''}>SCENE</option>
+              <option value="CYCLES" ${j.engine==='CYCLES'?'selected':''}>CYCLES</option>
+              <option value="BLENDER_EEVEE" ${j.engine==='BLENDER_EEVEE'?'selected':''}>EEVEE</option>
+              <option value="BLENDER_WORKBENCH" ${j.engine==='BLENDER_WORKBENCH'?'selected':''}>WORKBENCH</option>
+            </select>
+          </div>
+          <div class="field-grp">
+            <span class="field-lbl">FMT (-F):</span>
+            <select onchange="updJob('${j.id}', {format_override: this.value})">
+              <option value="SCENE" ${(j.format_override||'SCENE')==='SCENE'?'selected':''}>SCENE</option>
+              <option value="PNG" ${j.format_override==='PNG'?'selected':''}>PNG</option>
+              <option value="OPEN_EXR" ${j.format_override==='OPEN_EXR'?'selected':''}>EXR</option>
+              <option value="OPEN_EXR_MULTILAYER" ${j.format_override==='OPEN_EXR_MULTILAYER'?'selected':''}>EXR MULTI</option>
+              <option value="JPEG" ${j.format_override==='JPEG'?'selected':''}>JPEG</option>
+              <option value="FFMPEG" ${j.format_override==='FFMPEG'?'selected':''}>FFMPEG</option>
+              <option value="WEBP" ${j.format_override==='WEBP'?'selected':''}>WEBP</option>
+            </select>
+          </div>
+          <div class="field-grp">
+            <span class="field-lbl">OUT (-o):</span>
+            <input type="text" class="out-inp" value="${esc(j.output_path)}" placeholder="(from scene)" onchange="updJob('${j.id}', {output_path: this.value})" />
+            <button class="btn btn-sm" onclick="browseOut('${j.id}')" title="Pick folder">...</button>
+            <button class="btn btn-sm" onclick="openFolder('${esc(j.output_path).replace(/\\/g, '\\\\')}')" title="Open folder">DIR</button>
+          </div>
+          <label class="field-grp" style="cursor:pointer;">
+            <input type="checkbox" ${j.skip_existing ? 'checked' : ''} onchange="updJob('${j.id}', {skip_existing: this.checked})" />
+            <span class="field-lbl" style="color:var(--text);">SKIP EXISTING</span>
+          </label>
+          <div class="field-grp">
+            <span class="field-lbl">FLAGS:</span>
+            <input type="text" class="extra-inp" value="${esc(j.extra_args)}" placeholder="-- --cycles-device OPTIX" onchange="updJob('${j.id}', {extra_args: this.value})" />
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function browseBlends() {
+  playBeep(880, 0.04);
+  const r = await api('/api/browse', { mode: 'blend_multi' });
+  if (r.result && r.result.length) {
+    await api('/api/queue/add', { paths: r.result });
+  }
+}
+async function browseExe() {
+  const r = await api('/api/browse', { mode: 'exe' });
+  if (r.result) {
+    document.getElementById('blenderExe').value = r.result;
+    saveSettings();
+  }
+}
+async function browseOut(jid) {
+  const r = await api('/api/browse', { mode: 'folder' });
+  if (r.result) {
+    await updJob(jid, { output_path: r.result + '\\frame_####' });
+  }
+}
+async function addPastedPath() {
+  const el = document.getElementById('pastePath');
+  const val = el.value.trim();
+  if (!val) return;
+  el.value = '';
+  await api('/api/queue/add', { paths: [val] });
+}
+async function updJob(id, fields) { await api('/api/queue/update', { id, fields }); }
+async function resetToSceneDefault(id) {
+  playBeep(660, 0.04);
+  await api('/api/queue/update', {
+    id,
+    fields: {
+      render_mode: 'scene',
+      scene_name: '',
+      samples: 0,
+      engine: 'SCENE',
+      format_override: 'SCENE',
+      output_path: '',
+      extra_args: '',
+    }
+  });
+  showToast('RESET TO .BLEND DEFAULTS (-a)');
+}
+async function probeJob(id) { playBeep(520, 0.04); await api('/api/queue/probe', { id }); }
+async function removeJob(id) { await api('/api/queue/remove', { id }); }
+async function reorderJob(id, delta) { await api('/api/queue/reorder', { id, delta }); }
+async function clearDone() { await api('/api/queue/clear_done', {}); }
+async function saveSettings() {
+  await api('/api/settings', {
+    blender_exe: document.getElementById('blenderExe').value.trim(),
+    post_action: document.getElementById('postAction').value,
+    post_delay: Math.max(5, +document.getElementById('postDelay').value || 60),
+    auto_retry: document.getElementById('autoRetry').checked,
+    factory_startup: document.getElementById('factoryStartup').checked,
+  });
+}
+async function startRender() { playBeep(1040, 0.07); await api('/api/render/start', {}); }
+async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
+async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
+async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
+async function copyCmd(id, shell = 'cmd') {
+  const r = await api('/api/cmd_preview', { id, shell });
+  if (r.cmd) {
+    await navigator.clipboard.writeText(r.cmd);
+    showToast(shell === 'ps' ? 'POWERSHELL CMD COPIED!' : 'CMD COMMAND COPIED!');
+  }
+}
+
+// ================= DRAG & DROP INTO THE WINDOW =================
+// The browser hides full file paths, so the server finds the dropped files on disk
+// by name + size + modified date. Anything it can't find -> DROP ZONE window opens.
+async function openDropZone() {
+  playBeep(700, 0.04);
+  const r = await api('/api/dropzone', {});
+  showToast(r.opened ? 'DROP ZONE OPENED (ALWAYS ON TOP)' : 'DROP ZONE IS ALREADY OPEN');
+}
+(() => {
+  const ov = document.getElementById('dropOverlay');
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+  window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.add('on'); });
+  window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) ov.classList.remove('on'); });
+  window.addEventListener('drop', async e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0; ov.classList.remove('on');
+    const all = Array.from(e.dataTransfer.files || []);
+    const files = all.filter(f => f.name.toLowerCase().endsWith('.blend'));
+    if (!files.length) {
+      showToast(all.length ? 'ONLY .BLEND FILES PLEASE (FOLDERS: USE DROP ZONE)' : 'NOTHING TO ADD');
+      return;
+    }
+    playBeep(880, 0.04);
+    showToast(`LOCATING ${files.length} FILE(S)...`);
+    const r = await api('/api/locate', { files: files.map(f => ({ name: f.name, size: f.size, mtime: f.lastModified })) });
+    const ok = Object.keys(r.found || {}).length;
+    if (r.missing && r.missing.length) {
+      showToast(`ADDED ${ok}, NOT FOUND ${r.missing.length} -> DROP THEM INTO THE DROP ZONE`);
+      await api('/api/dropzone', {});
+    } else {
+      showToast(`+ ${ok} FILE(S) ADDED`);
+    }
+  });
+})();
+
+(async () => {
+  const init = await api('/api/state');
+  renderState(init);
+  (init.logs || []).forEach(appendLog);
+
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', e => renderState(JSON.parse(e.data)));
+  es.addEventListener('log', e => appendLog(JSON.parse(e.data)));
+  // after a reconnect (server restarted, PC woke up) pull a fresh full state
+  es.onopen = async () => { try { renderState(await api('/api/state')); } catch (_) {} };
+})();
+</script>
+</body>
+</html>
