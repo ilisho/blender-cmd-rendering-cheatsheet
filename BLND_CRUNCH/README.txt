@@ -1,6 +1,7 @@
-BLND//CRUNCH v0.2.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.2.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.2.1: mascot icon (BLND_CRUNCH.ico + app window icon), mascot sprite no longer has missing body parts.
 
 START:
 1. Put the folder anywhere.

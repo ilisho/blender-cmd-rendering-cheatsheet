@@ -1288,7 +1288,7 @@ def main():
     if initial_blends:
         add_blend_files(initial_blends, auto_probe=True)
 
-    push_log("BLND//CRUNCH v0.2.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log("BLND//CRUNCH v0.2.1 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
     push_log(f"Blender: {STATE['blender_exe']}", "info")
