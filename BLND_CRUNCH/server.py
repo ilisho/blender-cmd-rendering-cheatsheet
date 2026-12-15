@@ -54,6 +54,59 @@ def detect_default_blender():
 
 DEFAULT_BLENDER = detect_default_blender()
 
+# Special value: run plain `blender` exactly like typing it in CMD (resolved through PATH).
+PATH_BLENDER = "blender"
+
+
+def resolve_exe(exe):
+    """Full path of the chosen Blender. 'blender' (or any bare name) is looked up in PATH."""
+    exe = (exe or "").strip().strip('"')
+    if exe and os.path.exists(exe):
+        return exe
+    w = shutil.which(exe) if exe else None
+    return w or exe
+
+
+def blender_version(exe):
+    try:
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        m = re.search(r"Blender\s+(\d+\.\d+(?:\.\d+)?)", r.stdout or "")
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
+def scan_blenders():
+    """All Blender installs we can find + the PATH one. Fills STATE['blenders'] for the picker."""
+    found = []
+    paths = list(glob.glob(r"C:\Program Files\Blender Foundation\Blender*\blender.exe"))
+    for drv in "CDEFGHIJK":
+        for pat in (f"{drv}:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender*\\blender.exe",
+                    f"{drv}:\\SteamLibrary\\steamapps\\common\\Blender*\\blender.exe",
+                    f"{drv}:\\Steam\\steamapps\\common\\Blender*\\blender.exe"):
+            paths += glob.glob(pat)
+    with STATE_LOCK:
+        cur = STATE.get("blender_exe", "")
+    if cur and cur != PATH_BLENDER and os.path.exists(cur):
+        paths.append(cur)
+    seen = set()
+    for pth in paths:
+        key = os.path.normcase(os.path.abspath(pth))
+        if key in seen:
+            continue
+        seen.add(key)
+        src = "Steam" if "steamapps" in key else ("Official installer" if "blender foundation" in key else "Custom")
+        found.append({"value": pth, "path": pth, "version": blender_version(pth), "source": src})
+    w = shutil.which(PATH_BLENDER)
+    if w:
+        found.insert(0, {"value": PATH_BLENDER, "path": w, "version": blender_version(w), "source": "PATH (as 'blender' in CMD)"})
+    with STATE_LOCK:
+        STATE["blenders"] = found
+    push_state()
+    push_log(f"[BLENDERS] Found {len(found)} Blender install(s): " +
+             ", ".join(f"{b['version'] or '?'} ({b['source']})" for b in found), "info")
+
 # RLock, not Lock: the old code called push_log() (which takes this lock) while already
 # holding it inside probe_blend -> the whole server froze after the first PROBE finished
 # (progress stuck, buttons dead, next jobs never started).
@@ -62,6 +115,7 @@ SSE_CLIENTS = []
 
 STATE = {
     "blender_exe": DEFAULT_BLENDER,
+    "blenders": [],         # filled by scan_blenders() for the picker
     "post_action": "none",  # none | sleep | shutdown
     "post_delay": 60,       # seconds countdown before sleep/shutdown
     "auto_retry": True,
@@ -273,7 +327,7 @@ def _probe_blend(job_id):
         job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
         if not job:
             return
-        blender_exe = STATE["blender_exe"]
+        blender_exe = resolve_exe(STATE["blender_exe"])
         blend_path = job["blend_path"]
         job["status"] = "probing"
     push_state()
@@ -794,7 +848,7 @@ def render_worker():
         with STATE_LOCK:
             job["status"] = "running"
             STATE["active_job_id"] = job_id
-            blender_exe = STATE["blender_exe"]
+            blender_exe = resolve_exe(STATE["blender_exe"])
             auto_retry = STATE["auto_retry"]
             factory_startup = STATE["factory_startup"]
             is_single = (job.get("render_mode") == "single")
@@ -809,7 +863,7 @@ def render_worker():
         push_state()
 
         if not os.path.exists(blender_exe):
-            push_log(f"[FATAL] Blender executable not found: {blender_exe}", "err")
+            push_log(f"[FATAL] Blender executable not found: {blender_exe} - pick one in the BLENDER list at the top", "err")
             with STATE_LOCK:
                 job["status"] = "error"
             break
@@ -1242,6 +1296,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/blenders/rescan":
+            threading.Thread(target=scan_blenders, daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
         if parsed.path == "/api/render/start":
             with STATE_LOCK:
                 if STATE["status"] in ("running", "countdown", "aborting"):
@@ -1400,13 +1459,14 @@ def main():
     if initial_blends:
         add_blend_files(initial_blends, auto_probe=True)
 
-    push_log("BLND//CRUNCH v0.2.2 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log("BLND//CRUNCH v0.3.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
-    push_log(f"Blender: {STATE['blender_exe']}", "info")
+    push_log(f"Blender: {STATE['blender_exe']}" + (f"  ->  {resolve_exe(STATE['blender_exe'])}" if STATE['blender_exe'] == PATH_BLENDER else ""), "info")
     print(f"BLND//CRUNCH server running on http://127.0.0.1:{port}  (close this window to stop it)")
 
     threading.Thread(target=ticker, daemon=True).start()
+    threading.Thread(target=scan_blenders, daemon=True).start()
     # The UI is opened only after the server is really listening
     # (the old .bat waited a fixed 1 second, so the window sometimes showed an error page).
     if not no_ui:

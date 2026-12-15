@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.2.2 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.3.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.3.0: BLENDER picker - list of every Blender found on this PC (official installs, Steam,
+        custom) with versions, plus "blender (PATH)" = runs plain `blender` exactly like in CMD;
+        refresh button; copied commands then start with plain `blender`.
 v0.2.2: every field (scene, engine, format, samples, output) now works in every mode - SCENE DEFAULT
         only means "frame range from the .blend"; OUT split into OUT FOLDER + NAME (frame number ####
         added automatically, final path shown next to it); TIFF format; new ALPHA checkbox
@@ -26,6 +29,8 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- BLENDER: pick from the list of found installs (with versions) or "blender (PATH)" to use
+  whatever `blender` means in your CMD. The field next to it still takes any blender.exe path.
 - MODE: SCENE DEFAULT (-a, frame range as saved in the .blend), CUSTOM RANGE (-s/-e/-j) or 1 FRAME (-f).
   The mode only decides the frames - every other field you change is applied in all modes;
   fields left at SCENE / 0 / empty keep the values saved in the .blend.
