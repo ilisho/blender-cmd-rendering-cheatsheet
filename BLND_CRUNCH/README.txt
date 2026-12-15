@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.3.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.4.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.4.0: live command preview under every job; per-format options (JPEG/WEBP quality, PNG depth +
+        compression, TIFF depth + codec, EXR half/full + codec); EXTRA PYTHON box per job.
 v0.3.0: BLENDER picker - list of every Blender found on this PC (official installs, Steam,
         custom) with versions, plus "blender (PATH)" = runs plain `blender` exactly like in CMD;
         refresh button; copied commands then start with plain `blender`.
@@ -40,6 +42,11 @@ FEATURES:
 - SAMPLES: override Cycles / EEVEE samples without opening Blender (0 = scene value).
 - --factory-startup: clean start without third-party addons.
 - ENGINE (-E) and FMT (-F): PNG / EXR / EXR MULTI / JPEG / FFMPEG / WEBP.
+- Format options appear next to FMT for the format that will be written: QUALITY (JPEG/WEBP),
+  DEPTH + COMPRESS (PNG), DEPTH + CODEC (TIFF, EXR). "FROM .BLEND" / empty = as saved in the .blend.
+- EXTRA PYTHON: optional code run inside Blender right before rendering (e.g. switch collections).
+  The .blend file is not changed.
+- CMD > line under each job shows the exact command that will run.
 - ALPHA: Film Transparent + Transparent Glass + RGBA output for the job.
 - SKIP EXISTING: frames already on disk are skipped and counted as done.
 - AUTO-RESUME: restarts Blender from the last frame if it crashes (up to 3 tries).

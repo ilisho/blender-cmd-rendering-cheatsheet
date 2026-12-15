@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+import base64
 import ntpath
 import secrets
 import tempfile
@@ -197,6 +198,8 @@ def load_config():
                     j["out_dir"], j["out_name"] = split_out(j.get("output_path", ""))
                 j.setdefault("out_name", "")
                 j.setdefault("scene_engine", "")
+                for k, v in (("fmt_quality", 0), ("fmt_compression", ""), ("fmt_depth", ""), ("fmt_codec", ""), ("py_code", "")):
+                    j.setdefault(k, v)
             STATE["queue"] = data["queue"]
     except Exception:
         pass
@@ -234,6 +237,13 @@ def push_log(text, level="info"):
 _LAST_STATE_PUSH = [0.0]
 
 
+def _preview(job):
+    try:
+        return fmt_cmd(build_command(STATE["blender_exe"], job, factory_startup=STATE["factory_startup"]), "cmd")
+    except Exception as e:
+        return f"(cannot build command: {e})"
+
+
 def push_state(force=True):
     # force=False is used for high-frequency updates (every Blender stdout line);
     # those are limited to ~6 per second so the browser is not flooded.
@@ -251,7 +261,8 @@ def push_state(force=True):
             "status": STATE["status"],
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
-            "queue": STATE["queue"],
+            "queue": [dict(j, cmd_preview=_preview(j)) for j in STATE["queue"]],
+            "blenders": STATE.get("blenders", []),
             "progress": STATE["progress"],
             "server_time": now,
         }
@@ -463,6 +474,11 @@ def add_blend_files(paths, auto_probe=True):
                 "format_override": "SCENE",
                 "skip_existing": True,
                 "alpha": False,
+                "fmt_quality": 0,       # JPEG / WEBP quality, 0 = from .blend
+                "fmt_compression": "",  # PNG compression 0-100, "" = from .blend
+                "fmt_depth": "",        # "8" / "16" / "32", "" = from .blend
+                "fmt_codec": "",        # EXR / TIFF codec, "" = from .blend
+                "py_code": "",          # extra Python run before rendering
                 "extra_args": "",
                 "enabled": True,
                 "status": "ready",
@@ -677,6 +693,10 @@ def resolve_output(job):
     return ntpath.join(folder, name)
 
 
+EXR_CODECS = ("NONE", "ZIP", "ZIPS", "PIZ", "PXR24", "RLE", "B44", "B44A", "DWAA", "DWAB")
+TIFF_CODECS = ("NONE", "DEFLATE", "LZW", "PACKBITS")
+
+
 def build_command(blender_exe, job, factory_startup=False, start_override=None):
     """Every field that is set is passed in every mode. Untouched fields (SCENE / 0 / empty)
     keep the value saved in the .blend. MODE only decides the frames:
@@ -719,6 +739,37 @@ def build_command(blender_exe, job, factory_startup=False, start_override=None):
     if len(py_parts) > 2:
         cmd += ["--python-expr", "; ".join(py_parts)]
 
+    # Per-format output settings (separate expression, so a value Blender rejects
+    # can't stop the settings above from being applied).
+    eff = fmt if fmt != "SCENE" else (job.get("format") or "").upper()
+    fs = []
+    q = int(job.get("fmt_quality") or 0)
+    if q > 0 and eff in ("JPEG", "WEBP"):
+        fs.append(f"im.quality={min(100, q)}")
+    comp = str(job.get("fmt_compression", "")).strip()
+    if comp.isdigit() and eff == "PNG":
+        fs.append(f"im.compression={min(100, int(comp))}")
+    depth = str(job.get("fmt_depth") or "")
+    if (eff in ("PNG", "TIFF") and depth in ("8", "16")) or (eff in ("OPEN_EXR", "OPEN_EXR_MULTILAYER") and depth in ("16", "32")):
+        fs.append(f"im.color_depth='{depth}'")
+    codec = str(job.get("fmt_codec") or "").upper()
+    if eff in ("OPEN_EXR", "OPEN_EXR_MULTILAYER") and codec in EXR_CODECS:
+        fs.append(f"im.exr_codec='{codec}'")
+    elif eff == "TIFF" and codec in TIFF_CODECS:
+        fs.append(f"im.tiff_codec='{codec}'")
+    if fs:
+        cmd += ["--python-expr", "import bpy; im=bpy.context.scene.render.image_settings; " + "; ".join(fs)]
+
+    # EXTRA PYTHON from the job (multi-line code is packed so it survives CMD / PowerShell).
+    code = (job.get("py_code") or "").strip()
+    if code:
+        if any(ch in code for ch in '\n"%'):
+            b64 = base64.b64encode(code.encode("utf-8")).decode("ascii")
+            code = f"import bpy, base64; exec(base64.b64decode('{b64}').decode('utf-8'))"
+        else:
+            code = "import bpy; " + code
+        cmd += ["--python-expr", code]
+
     pre, post = split_extra(job)
     cmd += pre
 
@@ -738,7 +789,7 @@ def build_command(blender_exe, job, factory_startup=False, start_override=None):
 
 def fmt_cmd(cmd, shell="cmd"):
     def q(c):
-        if " " in c or ";" in c or "&" in c or "(" in c:
+        if any(ch in c for ch in ' ;&(<>|^='):
             # a trailing backslash before the closing quote would escape it in CMD/PS
             return f'"{c}\\"' if c.endswith("\\") else f'"{c}"'
         return c
@@ -1235,7 +1286,8 @@ class Handler(BaseHTTPRequestHandler):
             allowed = (
                 "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
-                "skip_existing", "alpha", "extra_args", "enabled", "status"
+                "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
+                "extra_args", "enabled", "status"
             )
             with STATE_LOCK:
                 job = next((j for j in STATE["queue"] if j["id"] == jid), None)
@@ -1459,7 +1511,7 @@ def main():
     if initial_blends:
         add_blend_files(initial_blends, auto_probe=True)
 
-    push_log("BLND//CRUNCH v0.3.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log("BLND//CRUNCH v0.4.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
     push_log(f"Blender: {STATE['blender_exe']}" + (f"  ->  {resolve_exe(STATE['blender_exe'])}" if STATE['blender_exe'] == PATH_BLENDER else ""), "info")

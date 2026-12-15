@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFOElEQVR4Xu1bT2hURxx+1toEo8FDzUoKpbJqD0oJ0sYFReJBhFqIghAxNPQg0oOK0DZUsYp4sMQIoqVIqSCGLQ0I2xwUggeDqKypSBA9aA2C6OKuPUTNaqwVxd+876Xzy/u9mfeyInbnu8zu7LyZ2fm+35+Z994UT0Cp03sh/fY2oqHLmxI273fexj9TSbzLOwPzi35trOQ4bxylzgIpmiuh6hUQ2MXrZr6pfiSRCoYezkp0nYSrGwv0E5TgFFBp5jnTx1dOCyUjnVVBZmnDv4kYnqwyoISqV8CEKJAUnPn+HU3UVfHPa1ROZFwNfb6kyrhKwHiTVYJTQFLGAc48GAXzQEdat/X0TDvbH34UPcPJKsEpIKkCbOM6bL8jrUY6Pmw3JBSTnqnPUFJEUiU4BcRVgIn5gLms6nq4XSWb+fJ0KndnnlkOqecP40pSvqNSSqh6BVhngibm4f3BuAkDfz3XmrTMn2q6RMsnoDRTlJDyBJcJ+jD6gEozD5gYT322UFME8gooDD7GpARTdKh6H2BUgIS4Nh8XPJPkiKsECU4BcZkBRg8uoo8mpkyQbB349uRT+thz94kab5N+QgQl7MmbRgqHU4C0bpL3h+0DEoOoh0L4dxNSv6gzxB7WEPUAVwT2Djw/kKKBU4CJCcn7SrafL6scvtW/UGIett3tqRMjEzjTXAnYZfJzBxOcAqQV4rZum+MHtumfBUro3rdT/XRuv9YEzPauUAcBbWfUkRBnXFKm5+8isXsEpDNHpwCJIawYlBDY7Ooa6RLCiYFRKjOGdqnF6tTYW5ylonioXZV+nMdeoa99NtW3Zu9Tie+ZuuhzBSi243R0O6eASDr/c16fK71HTbsNF/T0n9AYtUVqq1IC0LfvK6Ukn2koI1MX3WPcO05OAbYMmaIA4n/Gt2XOKGyc13OgXet23TdwSD6J7xJNd5yqXgHimaB0lzdgWvDCJoaTAsoIsOw7+pjvP6j5Cj4/ng/U1c6g9u5M0IfoA3CaCiVgZW3j/IwlG0LJHr34W2g9YLou8CXII/r17qBM+AjPU9ELzHNUvQ+wjgLtf/zjL154PsB3gaPlB9QemZstbK/r3bJe6zLfWKv5gtyImieiwNDD8Bk4BdgyIwF3eFrm6y3iMg/Eva7WZx6AErNrVM3PF6KfQ3AKMCkA0WBpg/6cH+7MHG1WPQRKuDykbHHVNioDb22J1u3HtJZFvz+UJiBKrWtR8d70DJFTgGlFAaxkeUzt97NrlJcFxgpjsRjvPXCE2rd987XWD6/nCiqes5sxolZdrT5PDqcAu/X0AuYlwBvz+Nx2+PfQS8A8GAdQ/+WqdVRlOoGC8jA+4r+U+TkFMFgrYOKKIjOMBhRhUgIARcCLe55+psefLOF5QFw4HxB3xTgQd2GrA0KHUMKuOx9Ri+u5H6mErYPxtpYFVF+sUXkE7htgd/fFAn3K495exX3PUpmAU0BSBWDl17IXOmCT47tHhQ8aP9SG+njt9/S9y8/YkDl6T0+FTmlw+jyqzw3ejpyyrfd3CvCRWAFY6dyIygw9/0mO7tU6QU2ffEoV9/8uaT+c/UHfz6d85os1n1O75XtV/nB2RTjhcZmWUPU+IPFbY9gTcNtufnyTFhs2O/v9Bk0B1zvrNTLAOLCl7wZ9LBTuUDn39gWtP+BuIdoXAFwp7q0xhsAH4D06vGEpvTnKmecMg3kAth/YvODlTehqvkdNOgfnUAnlYXwJQ1cu0U+3NqtDQffmKEPoG9Wv8H97e3zuT/X0X8uP9ePhqo8CLwEh/QbRCZX/jwAAAABJRU5ErkJggg==">
-<title>BLND//CRUNCH v0.3.0 :: CLI RENDER ENGINE</title>
+<title>BLND//CRUNCH v0.4.0 :: CLI RENDER ENGINE</title>
 <style>
   :root {
     --bg: #121215;
@@ -316,6 +316,11 @@
   .job-grid .out-preview { font-size: 0.85em; opacity: 0.7; align-self: center; word-break: break-all; }
   .job-grid .scene-inp { width: 110px; }
   .job-grid .extra-inp { width: 120px; }
+  .job-grid .code-inp { flex: 1; min-width: 300px; height: 44px; font-family: inherit; font-size: 0.9em;
+    background: #000; color: var(--text); border: 1px solid #333; padding: 4px 6px; resize: vertical; }
+  .cmd-preview { margin-top: 8px; padding: 6px 8px; background: #0b0b10; border: 1px dashed #333;
+    font-size: 0.8em; color: var(--muted); word-break: break-all; user-select: text; }
+  .cmd-preview b { color: var(--text); }
 
   /* === PROGRESS & CONSOLE === */
   .exec-row {
@@ -497,7 +502,7 @@
   <canvas id="demoCanvas"></canvas>
   <div class="header-overlay">
     <div>
-      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.3.0</span></div>
+      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.4.0</span></div>
       <div class="brand-sub">CYCLES &amp; EEVEE CLI BATCH RENDERER :: BLENDER EDITION</div>
     </div>
     <div class="header-badges">
@@ -507,7 +512,7 @@
   </div>
   <div class="marquee-bar">
     <div class="marquee-track">
-      &gt;&gt;&gt; BLND//CRUNCH v0.3.0 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
+      &gt;&gt;&gt; BLND//CRUNCH v0.4.0 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
     </div>
   </div>
 </div>
@@ -1137,7 +1142,7 @@ function renderState(st) {
   }
 
   const ae = document.activeElement;
-  if (ae && list.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT')) {
+  if (ae && list.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) {
     return;   // don't yank the field the user is typing in; we'll rebuild on the next change
   }
   lastQueueSig = qSig;
@@ -1223,6 +1228,7 @@ function renderState(st) {
               <option value="TIFF" ${j.format_override==='TIFF'?'selected':''}>TIFF</option>
             </select>
           </div>
+          ${fmtExtra(j)}
           <div class="field-grp">
             <span class="field-lbl">OUT FOLDER:</span>
             <input type="text" class="out-inp" value="${esc(j.out_dir)}" placeholder="(from .blend)" title="Folder to render into" onchange="updJob('${j.id}', {out_dir: this.value})" />
@@ -1244,9 +1250,14 @@ function renderState(st) {
           </label>
           <div class="field-grp">
             <span class="field-lbl">FLAGS:</span>
-            <input type="text" class="extra-inp" value="${esc(j.extra_args)}" placeholder="-- --cycles-device OPTIX" onchange="updJob('${j.id}', {extra_args: this.value})" />
+            <input type="text" class="extra-inp" value="${esc(j.extra_args)}" placeholder="-- --cycles-device OPTIX" title="Extra Blender command-line arguments (optional)" onchange="updJob('${j.id}', {extra_args: this.value})" />
+          </div>
+          <div class="field-grp" style="flex-basis:100%;">
+            <span class="field-lbl">EXTRA PYTHON:</span>
+            <textarea class="code-inp" placeholder="# optional: Python run before rendering, e.g. bpy.data.collections['X'].hide_render = True" title="Runs inside Blender after all settings above, right before rendering. The .blend file itself is not changed." onchange="updJob('${j.id}', {py_code: this.value})">${esc(j.py_code)}</textarea>
           </div>
         </div>
+        <div class="cmd-preview" title="The exact command for this job (CMD / PS buttons copy it)"><b>CMD &gt;</b> ${esc(j.cmd_preview || '')}</div>
       </div>`;
   }).join('') + `<div class="empty-state" style="padding:10px;margin-top:8px;">+ drag more .blend files anywhere into this window, or use [+ ADD .BLEND FILES] / [&#8681; DROP ZONE]</div>`;
 }
@@ -1258,6 +1269,32 @@ async function browseBlends() {
     await api('/api/queue/add', { paths: r.result });
   }
 }
+// Extra options for the output format that will actually be written (FMT override or the .blend's own).
+function fmtExtra(j) {
+  const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  const eff = (j.format_override && j.format_override !== 'SCENE') ? j.format_override : (j.format || '');
+  const sel = (key, opts, title) => `<select title="${title}" onchange="updJob('${j.id}', {${key}: this.value})">` +
+    opts.map(([v, l]) => `<option value="${v}" ${String(j[key] ?? '') === v ? 'selected' : ''}>${l}</option>`).join('') + `</select>`;
+  const grp = (lbl, html) => `<div class="field-grp"><span class="field-lbl">${lbl}</span>${html}</div>`;
+  const codecs = list => [['', 'FROM .BLEND'], ...list.map(c => [c, c])];
+  if (eff === 'JPEG' || eff === 'WEBP') {
+    return grp('QUALITY:', `<input type="number" min="0" max="100" value="${j.fmt_quality || ''}" placeholder="blend" title="0 / empty = as saved in .blend" onchange="updJob('${j.id}', {fmt_quality: Math.max(0, Math.min(100, +this.value || 0))})" />`);
+  }
+  if (eff === 'PNG') {
+    return grp('DEPTH:', sel('fmt_depth', [['', 'FROM .BLEND'], ['8', '8 BIT'], ['16', '16 BIT']], 'PNG colour depth')) +
+           grp('COMPRESS:', `<input type="number" min="0" max="100" value="${e(j.fmt_compression)}" placeholder="blend" title="PNG compression 0-100, empty = as saved in .blend" onchange="updJob('${j.id}', {fmt_compression: this.value === '' ? '' : String(Math.max(0, Math.min(100, +this.value)))})" />`);
+  }
+  if (eff === 'TIFF') {
+    return grp('DEPTH:', sel('fmt_depth', [['', 'FROM .BLEND'], ['8', '8 BIT'], ['16', '16 BIT']], 'TIFF colour depth')) +
+           grp('CODEC:', sel('fmt_codec', codecs(['NONE', 'DEFLATE', 'LZW', 'PACKBITS']), 'TIFF compression'));
+  }
+  if (eff === 'OPEN_EXR' || eff === 'OPEN_EXR_MULTILAYER') {
+    return grp('DEPTH:', sel('fmt_depth', [['', 'FROM .BLEND'], ['16', 'HALF (16)'], ['32', 'FULL (32)']], 'EXR float depth')) +
+           grp('CODEC:', sel('fmt_codec', codecs(['NONE', 'ZIP', 'ZIPS', 'PIZ', 'PXR24', 'RLE', 'B44', 'B44A', 'DWAA', 'DWAB']), 'EXR compression: ZIP/PIZ/RLE/ZIPS = lossless, PXR24/B44/DWAA/DWAB = lossy'));
+  }
+  return '';
+}
+
 let lastBlenderSig = null;
 function renderBlenderPick(st) {
   const sel = document.getElementById('blenderPick');
@@ -1335,6 +1372,11 @@ async function resetToSceneDefault(id) {
       out_dir: '',
       out_name: '',
       alpha: false,
+      fmt_quality: 0,
+      fmt_compression: '',
+      fmt_depth: '',
+      fmt_codec: '',
+      py_code: '',
       extra_args: '',
     }
   });
