@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.7.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.8.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.8.0: STAGES - split a job into frame ranges, each with its own collections ON / OFF (READ FILE
+        lists the collections); all stages render in one Blender start; PAUSE / power-cut resume work
+        across stages. SCRIPT (-P) + ARGS field for your own .py scripts.
 v0.7.1: LOCK TO .BLEND per job (renders 100% as saved, fields greyed out with the file values, your
         values kept for when you unlock); DEFAULT -> RESET TO FILE (refills every field from the .blend);
         READ FILE no longer overwrites the output folder / scene / engine you changed.
@@ -50,6 +53,10 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- STAGES: "+ STAGE" under a job. Each stage = START / END + collections switched ON or OFF for it
+  (render camera icon; the .blend file is not changed). Collections a stage doesn't list stay as
+  saved in the .blend. READ FILE fills the collection list (shows (on) / (off) / (excluded)).
+- SCRIPT (-P) + ARGS: run your own .py file before rendering; ARGS go after "--" for the script.
 - LOCK TO .BLEND: one click and the job renders exactly as saved in the .blend - all fields go grey and
   show the file's values. Unlock and your own values are back. RESET TO FILE throws your changes away
   and refills every field from the .blend.

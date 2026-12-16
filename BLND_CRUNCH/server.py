@@ -384,6 +384,14 @@ def windows_browse(mode):
             "$d.Filter = 'Blender Executable (blender.exe)|blender.exe|Executables (*.exe)|*.exe';"
             "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName | ConvertTo-Json -Compress } else { '\"\"' }"
         )
+    elif mode == "py":
+        ps = (
+            "Add-Type -AssemblyName System.Windows.Forms;"
+            "$d = New-Object System.Windows.Forms.OpenFileDialog;"
+            "$d.Title = 'BLND//CRUNCH :: SELECT PYTHON SCRIPT';"
+            "$d.Filter = 'Python script (*.py)|*.py|All Files (*.*)|*.*';"
+            "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName | ConvertTo-Json -Compress } else { '\"\"' }"
+        )
     elif mode == "folder":
         ps = (
             "Add-Type -AssemblyName System.Windows.Forms;"
@@ -420,6 +428,23 @@ def windows_browse(mode):
 
 
 PROBE_LOCK = threading.Lock()
+
+# Collections of the active view layer, in outliner order: name, render on/off (camera icon),
+# excluded from the view layer (checkbox), nesting depth.
+_COLL_CODE = """
+import bpy, json
+s = bpy.context.scene
+vl = getattr(bpy.context, 'view_layer', None) or s.view_layers[0]
+out = []
+def walk(lc, depth):
+    for ch in lc.children:
+        c = ch.collection
+        out.append({'n': c.name, 'r': not c.hide_render, 'x': bool(ch.exclude), 'd': depth})
+        walk(ch, depth + 1)
+walk(vl.layer_collection, 0)
+print('__BLND_COLL__' + json.dumps(out[:500]))
+"""
+COLL_PROBE_EXPR = "import base64; exec(base64.b64decode('%s').decode('utf-8'))" % base64.b64encode(_COLL_CODE.encode("utf-8")).decode("ascii")
 
 
 def probe_blend(job_id):
@@ -469,7 +494,7 @@ def _probe_blend(job_id):
     )
     try:
         res = subprocess.run(
-            [blender_exe, "--factory-startup", "-b", blend_path, "--python-expr", expr],
+            [blender_exe, "--factory-startup", "-b", blend_path, "--python-expr", expr, "--python-expr", COLL_PROBE_EXPR],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -478,6 +503,13 @@ def _probe_blend(job_id):
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         found = None
+        colls = None
+        for line in (res.stdout or "").splitlines():
+            if "__BLND_COLL__" in line:
+                try:
+                    colls = json.loads(line.split("__BLND_COLL__", 1)[1].strip())
+                except Exception:
+                    colls = None
         for line in (res.stdout or "").splitlines():
             if "__BLND_PROBE__" in line:
                 raw = line.split("__BLND_PROBE__", 1)[1].strip()
@@ -508,6 +540,8 @@ def _probe_blend(job_id):
                     job["scene_samples"] = int(found.get("samples", 0))
                     job["blend_flags"] = found.get("flags", {}) or {}
                     job["blend_img"] = found.get("img", {}) or {}
+                    if colls is not None:
+                        job["blend_collections"] = colls
                     job["output_path"] = resolve_output(job)
                     push_log(
                         f"[PROBE OK] {os.path.basename(blend_path)} :: Scene '{job['scene_name']}' | {job['frame_start']}-{job['frame_end']} | {job['res']} | {job['engine']} ({job['scene_samples']} smp)",
@@ -825,11 +859,62 @@ FORMAT_SPECS = {
 }
 
 
+def job_stages(job):
+    """STAGES: [{start, end, on: [collections], off: [collections]}] - cleaned and sorted by start."""
+    out = []
+    for st in job.get("stages") or []:
+        try:
+            a, b = int(st.get("start")), int(st.get("end"))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if b < a:
+            continue
+        on = [str(n) for n in (st.get("on") or []) if str(n).strip()]
+        off = [str(n) for n in (st.get("off") or []) if str(n).strip() and str(n) not in on]
+        out.append({"start": a, "end": b, "on": on, "off": off})
+    return sorted(out, key=lambda x: x["start"])
+
+
+def stage_info(job):
+    st = job_stages(job)
+    return min(x["start"] for x in st), max(x["end"] for x in st), sum(x["end"] - x["start"] + 1 for x in st)
+
+
+def stage_frames_before(job, frame):
+    """Frames of all stages that come before `frame` (already rendered when resuming there)."""
+    done = set()
+    for x in job_stages(job):
+        done.update(range(x["start"], min(x["end"] + 1, frame)))
+    return done
+
+
+def _coll_expr(st, touched, file_state):
+    """Python for one stage: listed collections ON / OFF (render camera icon); collections that other
+    stages touch go back to the state saved in the .blend, so every stage starts clean."""
+    parts = []
+    for n in touched:
+        if n in st["on"]:
+            hide = False
+        elif n in st["off"]:
+            hide = True
+        elif n in file_state:
+            hide = not file_state[n]
+        else:
+            continue
+        parts.append(f"(setattr(bpy.data.collections[{n!r}],'hide_render',{hide}) if {n!r} in bpy.data.collections else print('[CRUNCH] collection not found:', {n!r}))")
+    return "import bpy; " + "; ".join(parts) if parts else ""
+
+
+def split_args(text):
+    """Arguments line -> list, keeping "quoted parts" together (Windows paths keep their backslashes)."""
+    return [a if a else b for a, b in re.findall(r'"([^"]*)"|(\S+)', text or "")]
+
+
 LOCK_CLEAR = {
     "render_mode": "scene", "scene_name": "", "samples": 0, "engine": "SCENE", "format_override": "SCENE",
     "out_dir": "", "out_name": "", "alpha": False, "skip_existing": False, "persistent": "", "adaptive": "",
     "adaptive_thr": "", "denoise": "", "fmt_quality": 0, "fmt_compression": "", "fmt_depth": "", "fmt_codec": "",
-    "fmt_color": "", "py_code": "", "extra_args": "",
+    "fmt_color": "", "py_code": "", "extra_args": "", "stages": [], "script_path": "", "script_args": "",
 }
 
 
@@ -849,6 +934,9 @@ def _build_command(blender_exe, job, factory_startup=False, start_override=None)
         cmd.append("--factory-startup")
     cmd += ["-b", job["blend_path"]]
     mode = job.get("render_mode") or "scene"
+    stages = job_stages(job) if mode != "raw" else []
+    if stages:
+        mode = "stages"      # the stages define the frames (and which collections render)
 
     sc_name = (job.get("scene_name") or "").strip()
     if sc_name:
@@ -928,8 +1016,32 @@ def _build_command(blender_exe, job, factory_startup=False, start_override=None)
             code = "import bpy; " + code
         cmd += ["--python-expr", code]
 
+    # SCRIPT (-P): your own .py file; its arguments go after "--" at the end of the command
+    script = (job.get("script_path") or "").strip().strip('"')
+    if script:
+        cmd += ["-P", script]
+
     pre, post = split_extra(job)
     cmd += pre
+    sargs = split_args(job.get("script_args") or "") if script else []
+    if sargs:
+        post = (post or ["--"]) + sargs
+
+    if mode == "stages":
+        # One Blender run renders all stages in a row (Blender executes the arguments in order):
+        # per stage -> switch collections, then -s / -e / -a.
+        file_state = {c.get("n"): bool(c.get("r")) for c in (job.get("blend_collections") or []) if c.get("n")}
+        touched = sorted({n for x in stages for n in x["on"] + x["off"]
+                          if not file_state or n in file_state})   # names not in the .blend are ignored
+        for x in stages:
+            if start_override is not None and x["end"] < int(start_override):
+                continue                      # finished before the pause / crash
+            st = max(x["start"], int(start_override)) if start_override is not None else x["start"]
+            ce = _coll_expr(x, touched, file_state)
+            if ce:
+                cmd += ["--python-expr", ce]
+            cmd += ["-s", str(st), "-e", str(x["end"]), "-j", "1", "-a"]
+        return cmd + post
 
     if mode == "single":
         cmd += ["-f", str(int(job.get("single_frame", 1)))]
@@ -1084,6 +1196,11 @@ def render_worker():
             if is_raw:
                 f_start, f_end, total_frames = raw_frame_info(job.get("raw_cmd", ""))
                 f_step = 1
+            has_stages = bool(job_stages(job)) and not is_raw and not job.get("lock")
+            if has_stages:
+                f_start, f_end, total_frames = stage_info(job)
+                f_step = 1
+                is_scene = is_single = False
             STATE["progress"] = new_progress(f_start, f_end, total_frames)
             STATE["progress"]["job_index"] = job_index
             STATE["progress"]["job_count"] = job_count
@@ -1114,7 +1231,10 @@ def render_worker():
         job_start_ts = time.time()
         done_set = set()        # frames finished (rendered or skipped)
         if resume_from is not None:
-            done_set.update(range(f_start, resume_from, f_step))   # already rendered before the pause
+            if has_stages:
+                done_set.update(stage_frames_before(job, resume_from))
+            else:
+                done_set.update(range(f_start, resume_from, f_step))   # already rendered before the pause
             push_log(f"[RESUME] {job['name']} :: continuing from frame {resume_from}", "ok")
         render_times = []       # seconds per really rendered frame
         success = False
@@ -1643,6 +1763,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
                 "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color", "lock",
+                "stages", "script_path", "script_args",
                 "extra_args", "enabled", "status"
             )
             with STATE_LOCK:

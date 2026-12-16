@@ -315,6 +315,17 @@
   .job-grid .out-inp { width: 240px; }
   .job-grid .name-inp { width: 150px; }
   .job-grid .thr-inp { width: 62px; }
+  .stages-box { border: 1px solid #2a3340; background: #0c1016; padding: 5px 8px; display: flex; flex-direction: column; gap: 5px; }
+  .stages-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .stage-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border-top: 1px dashed #2a3340; padding-top: 5px; }
+  .stage-num { color: var(--orange-hi); font-size: 0.8em; letter-spacing: 1px; min-width: 58px; }
+  .coll-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid #333; font-size: 0.85em; }
+  .coll-chip.on { border-color: #2f7d4f; color: #7ee2a8; background: #0f2418; }
+  .coll-chip.off { border-color: #7d2f2f; color: #f19a9a; background: #241010; }
+  .coll-chip b { cursor: pointer; font-weight: normal; }
+  .coll-chip i { cursor: pointer; font-style: normal; opacity: 0.6; }
+  .coll-chip.missing { border-color: #555; color: #888; text-decoration: line-through; border-style: dashed; }
+  .coll-pick { width: 260px; }
   fieldset.lockset { border: 0; margin: 0; padding: 0; min-width: 0; }
   fieldset.lockset.locked { opacity: 0.5; filter: grayscale(0.6); }
   .fmt-box { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; border: 1px solid #3a2a18;
@@ -1202,7 +1213,10 @@ function renderState(st) {
          </select>`
       : `<input type="text" class="scene-inp" value="${esc(j.scene_name)}" placeholder="(active)" onchange="updJob('${j.id}', {scene_name: this.value})" title="Scene name (-S)" />`;
 
-    const frameControls = isSingle
+    const hasStages = (j.stages || []).length > 0;
+    const frameControls = hasStages
+      ? `<span class="badge b-done" title="The STAGES below decide which frames render">FRAMES FROM STAGES (${Math.min(...j.stages.map(x => +x.start))}-${Math.max(...j.stages.map(x => +x.end))})</span>`
+      : isSingle
       ? `<div class="field-grp"><span class="field-lbl" title="The single frame to render">FRAME (-f):</span><input type="number" value="${j.single_frame ?? j.frame_start}" onchange="updJob('${j.id}', {single_frame: +this.value})" /></div>`
       : isScene
         ? `<span class="badge b-done" style="opacity:0.9;">FROM .BLEND (${j.res && j.res !== '?' ? `${j.frame_start}-${j.frame_end}` : 'AUTO'})</span>`
@@ -1301,6 +1315,8 @@ function renderState(st) {
             <span class="field-lbl" title="Optional Python code run inside Blender right before rendering. The .blend file is not changed">EXTRA PYTHON:</span>
             <textarea class="code-inp" placeholder="# optional: Python run before rendering, e.g. bpy.data.collections['X'].hide_render = True" title="Runs inside Blender after all settings above, right before rendering. The .blend file itself is not changed." onchange="updJob('${j.id}', {py_code: this.value})">${esc(j.py_code)}</textarea>
           </div>
+          ${scriptRow(j)}
+          ${stagesBox(j)}
         </div>
 </fieldset>`}
         <div class="cmd-preview" title="The exact command for this job. Click CMD / PS to switch; the CMD / PS buttons above copy it">
@@ -1381,6 +1397,119 @@ function lockView(j) {
     alpha: false, skip_existing: f.overwrite === false, persistent: '', adaptive: '', adaptive_thr: '', denoise: '',
     fmt_quality: 0, fmt_compression: '', fmt_depth: '', fmt_codec: '', fmt_color: '', py_code: '', extra_args: '',
   });
+}
+
+// ---- SCRIPT (-P) ----
+function scriptRow(j) {
+  const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  return `<div class="field-grp" style="flex-basis:100%;">
+      <span class="field-lbl" title="Your own Python script, run by Blender before rendering (-P), like the .py files other chats give you">SCRIPT (-P):</span>
+      <input type="text" class="out-inp" value="${e(j.script_path)}" placeholder="(optional) C:\\path\\script.py" onchange="updJob('${j.id}', {script_path: this.value.trim()})" />
+      <button class="btn btn-sm" onclick="browsePy('${j.id}')" title="Pick a .py file">...</button>
+      <span class="field-lbl" title="Arguments for the script, added after -- at the end of the command. Example: --on &quot;ARM_+_NG&quot; --off &quot;hnd-imp,NG-org&quot;">ARGS:</span>
+      <input type="text" class="extra-inp" style="width:320px;" value="${e(j.script_args)}" placeholder='--on "A" --off "B,C"' onchange="updJob('${j.id}', {script_args: this.value})" />
+    </div>`;
+}
+async function browsePy(jid) {
+  const r = await api('/api/browse', { mode: 'py' });
+  if (r.result) await updJob(jid, { script_path: r.result });
+}
+
+// ---- STAGES: frame ranges with their own collections ON / OFF (render camera icon) ----
+function stagesBox(j) {
+  const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  const st = j.stages || [];
+  const colls = j.blend_collections || [];
+  const fileOn = n => { const c = colls.find(x => x.n === n); return c ? c.r : null; };
+  const opts = colls.map(c => `<option value="${e(c.n)}">${c.x ? 'excluded in view layer' : c.r ? 'renders in .blend (on)' : 'off in .blend'}</option>`).join('');
+  const rows = st.map((x, i) => {
+    const n = Math.max(0, (+x.end) - (+x.start) + 1);
+    const chips = [...(x.on || []).map(c => [c, true]), ...(x.off || []).map(c => [c, false])].map(([c, on]) =>
+      (colls.length && !colls.some(q => q.n === c))
+      ? `<span class="coll-chip missing" title="Not in this .blend (typo or old name) - ignored when rendering. Click x to remove."><b>? ${e(c)}</b><i onclick="stageRemoveColl('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')">&times;</i></span>`
+      : `<span class="coll-chip ${on ? 'on' : 'off'}" title="${on ? 'GREEN = this collection RENDERS in this stage' : 'RED = this collection is HIDDEN from render in this stage'}. Click the name to switch.">
+         <b onclick="stageToggle('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')">${on ? '&#10004;' : '&#10008;'} ${e(c)}</b>
+         <i onclick="stageRemoveColl('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')" title="Remove from this stage (back to the .blend's state)">&times;</i></span>`).join('');
+    const picker = `<input type="text" class="coll-pick" list="colls-${j.id}" placeholder="${colls.length ? '+ collection: type to search...' : '+ collection name, Enter (READ FILE = list)'}"
+        title="Type to search the collections of the .blend, pick one (or press Enter). It is added with the opposite of its state in the .blend"
+        oninput="collPicked(event, this, '${j.id}', ${i})"
+        onkeydown="if(event.key==='Enter'&&this.value.trim()){collEnter(this, '${j.id}', ${i});}" />`;
+    return `<div class="stage-row">
+        <span class="stage-num">STAGE ${i + 1}</span>
+        <span class="field-lbl">START:</span><input type="number" value="${x.start}" onchange="stageSet('${j.id}', ${i}, 'start', +this.value)" />
+        <span class="field-lbl">END:</span><input type="number" value="${x.end}" onchange="stageSet('${j.id}', ${i}, 'end', +this.value)" />
+        <span class="out-preview">${n} frame${n === 1 ? '' : 's'}</span>
+        ${chips}${picker}
+        <button class="btn btn-sm btn-red" onclick="stageDel('${j.id}', ${i})" title="Delete this stage">&times;</button>
+      </div>`;
+  }).join('');
+  return `<div class="stages-box" style="flex-basis:100%;">
+      <div class="stages-head" title="Render the job in parts. Each stage has its own frames and its own collections ON / OFF (render camera icon, the .blend file is not changed). All stages run in one Blender start, one after another.">
+        <span class="fmt-box-title">STAGES</span>
+        <span class="out-preview">${st.length ? 'frames + collections per stage - collections not listed stay as in the .blend' : 'optional: split the render into frame ranges, each with its own collections ON / OFF'}</span>
+        ${colls.length ? '' : `<span class="out-preview">(press READ FILE to get the collection list)</span>`}
+        <button class="btn btn-sm" onclick="stageAdd('${j.id}')">+ STAGE</button>
+      </div>${rows}<datalist id="colls-${j.id}">${opts}</datalist></div>`;
+}
+function _stages(id) {
+  const j = (appState.queue || []).find(q => q.id === id) || {};
+  return { j, st: JSON.parse(JSON.stringify(j.stages || [])) };
+}
+async function stageAdd(id) {
+  const { j, st } = _stages(id);
+  const last = st[st.length - 1];
+  const a = last ? (+last.end + 1) : (+j.frame_start || 1);
+  const b = last ? Math.max(a, a + ((+last.end) - (+last.start))) : (+j.frame_end || a);
+  st.push({ start: a, end: b, on: [], off: [] });
+  await updJob(id, { stages: st });
+}
+async function stageDel(id, i) { const { st } = _stages(id); st.splice(i, 1); await updJob(id, { stages: st }); }
+async function stageSet(id, i, key, v) { const { st } = _stages(id); st[i][key] = v; await updJob(id, { stages: st }); }
+async function stageAddColl(id, i, name) {
+  if (!name) return;
+  const { j, st } = _stages(id);
+  const x = st[i]; x.on = x.on || []; x.off = x.off || [];
+  if (x.on.includes(name) || x.off.includes(name)) { showToast('ALREADY IN THIS STAGE'); return; }
+  const c = (j.blend_collections || []).find(q => q.n === name);
+  (c && c.r ? x.off : x.on).push(name);     // flip the .blend's state - that's why you add it
+  await updJob(id, { stages: st });
+}
+// Enter in the search box: exact name, or the only collection that matches what was typed
+function collEnter(el, id, i) {
+  const v = el.value.trim();
+  const j = (appState.queue || []).find(q => q.id === id) || {};
+  const colls = (j.blend_collections || []).map(c => c.n);
+  if (!colls.length) { el.value = ''; stageAddColl(id, i, v); return; }   // no list yet: free text
+  let name = colls.find(n => n === v);
+  if (!name) {
+    const hits = colls.filter(n => n.toLowerCase().includes(v.toLowerCase()));
+    if (hits.length === 1) name = hits[0];
+    else { showToast(hits.length ? `${hits.length} MATCHES - PICK ONE FROM THE LIST` : 'NO SUCH COLLECTION IN THE .BLEND'); return; }
+  }
+  el.value = '';
+  stageAddColl(id, i, name);
+}
+// clicking a suggestion of the search list fills the box without a keystroke -> add it right away
+function collPicked(ev, el, id, i) {
+  const v = el.value.trim();
+  const j = (appState.queue || []).find(q => q.id === id) || {};
+  const known = (j.blend_collections || []).some(c => c.n === v);
+  if (known && (!ev.inputType || ev.inputType === 'insertReplacementText')) {
+    el.value = '';
+    el.blur();
+    stageAddColl(id, i, v);
+  }
+}
+async function stageToggle(id, i, name) {
+  const { st } = _stages(id); const x = st[i];
+  if (x.on.includes(name)) { x.on = x.on.filter(n => n !== name); x.off.push(name); }
+  else { x.off = x.off.filter(n => n !== name); x.on.push(name); }
+  await updJob(id, { stages: st });
+}
+async function stageRemoveColl(id, i, name) {
+  const { st } = _stages(id); const x = st[i];
+  x.on = (x.on || []).filter(n => n !== name); x.off = (x.off || []).filter(n => n !== name);
+  await updJob(id, { stages: st });
 }
 
 let previewShell = 'cmd';
@@ -1584,6 +1713,9 @@ async function resetToSceneDefault(id) {
       fmt_codec: '',
       fmt_color: '',
       py_code: '',
+      stages: [],
+      script_path: '',
+      script_args: '',
       persistent: '',
       adaptive: '',
       adaptive_thr: '',
