@@ -1,6 +1,11 @@
-BLND//CRUNCH v0.6.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.7.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.7.0: RAW / FREEHAND mode - paste any CMD or PowerShell command and the queue runs it as typed
+        (progress still shown); "+ RAW JOB" button; format options box like Blender's Output panel
+        (COLOR BW/RGB/RGBA, DEPTH, CODEC incl. lossy DWAA/DWAB + QUALITY, COMPRESS) showing the .blend's
+        own values; AVIF format; SAMPLES / ENGINE / FMT show what the .blend has; PAUSE / ABORT now also stop Blender started from
+        a script.
 v0.6.1: hover tooltips on every field and button; PROBE renamed READ FILE; CMD / PS switch on the
         command preview; NAME gets "_" before the frame number automatically; RESUME stays inside the
         frame range if you changed START / END while paused; frame list preview next to START / END / STEP.
@@ -42,6 +47,9 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- RAW / FREEHAND: MODE -> RAW / FREEHAND (or "+ RAW JOB" for a job without a .blend). Paste any
+  command; SHELL picks PowerShell (multi-line scripts, & { ... }, $variables) or CMD. FILL FROM
+  SETTINGS starts from the command the normal settings would make. No auto-resume / resume for RAW.
 - LIVE QUEUE: add or enable jobs while rendering - they start after the current one.
 - PAUSE: stops Blender and remembers the last finished frame (only the frame in progress is lost).
   LAUNCH / RESUME RENDER continues from the next frame. The position is saved after every frame,

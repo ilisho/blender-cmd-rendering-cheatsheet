@@ -278,8 +278,52 @@ def push_log(text, level="info"):
 _LAST_STATE_PUSH = [0.0]
 
 
+def raw_command(job):
+    """RAW / FREEHAND: the user's own command, run through CMD or PowerShell exactly as typed."""
+    text = (job.get("raw_cmd") or "").strip()
+    if (job.get("raw_shell") or "ps") == "cmd":
+        # CMD runs one line: join several lines with &
+        one = " & ".join(ln.strip() for ln in text.splitlines() if ln.strip())
+        return ["cmd", "/d", "/s", "/c", one]
+    return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", text]
+
+
+def raw_frame_info(text):
+    """Best guess of the frame count from -s/-e (or -f) pairs in a RAW command, for the progress bar."""
+    pairs = [(int(a), int(b)) for a, b in re.findall(r"-s\s+(-?\d+)\s+-e\s+(-?\d+)", text or "")]
+    if pairs:
+        return min(a for a, _ in pairs), max(b for _, b in pairs), max(1, sum(max(0, b - a + 1) for a, b in pairs))
+    singles = re.findall(r"-f\s+(-?\d+)", text or "")
+    if singles:
+        return int(singles[0]), int(singles[-1]), len(singles)
+    return 1, 1, 1
+
+
+def job_cmd_text(job, shell="cmd", blender_exe=None, factory_startup=False):
+    if job.get("render_mode") == "raw":
+        return (job.get("raw_cmd") or "").strip()
+    return fmt_cmd(build_command(blender_exe or STATE["blender_exe"], job, factory_startup=factory_startup), shell)
+
+
+def kill_proc(proc):
+    """Stop a running job including child processes (RAW commands start Blender from CMD / PowerShell)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            proc.terminate()
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
 def _preview(job, shell="cmd"):
     try:
+        if job.get("render_mode") == "raw":
+            return (job.get("raw_cmd") or "").strip()
         return fmt_cmd(build_command(STATE["blender_exe"], job, factory_startup=STATE["factory_startup"]), shell)
     except Exception as e:
         return f"(cannot build command: {e})"
@@ -293,6 +337,14 @@ def push_state(force=True):
         return
     _LAST_STATE_PUSH[0] = now
     with STATE_LOCK:
+        data = json.dumps(state_snapshot(now), ensure_ascii=False)
+    broadcast("state", data)
+
+
+def state_snapshot(now=None):
+    """What the UI gets: settings, queue (with command previews), progress. Call under STATE_LOCK."""
+    now = now or time.time()
+    if True:
         snap = {
             "blender_exe": STATE["blender_exe"],
             "post_action": STATE["post_action"],
@@ -302,14 +354,16 @@ def push_state(force=True):
             "status": STATE["status"],
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
-            "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps")) for j in STATE["queue"]],
+            "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps"),
+                           gen_cmd=_preview(dict(j, render_mode="scene") if j.get("render_mode") == "raw" else j),
+                           gen_cmd_ps=_preview(dict(j, render_mode="scene") if j.get("render_mode") == "raw" else j, "ps"))
+                      for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
             "progress": STATE["progress"],
             "server_time": now,
         }
-        data = json.dumps(snap, ensure_ascii=False)
-    broadcast("state", data)
+    return snap
 
 
 def windows_browse(mode):
@@ -404,6 +458,8 @@ def _probe_blend(job_id):
         "'res_x': s.render.resolution_x, 'res_y': s.render.resolution_y, "
         "'format': s.render.image_settings.file_format, "
         "'scene_name': s.name, 'scenes': [sc.name for sc in bpy.data.scenes], "
+        "'img': {k: getattr(s.render.image_settings, k, None) for k in "
+        "('color_mode', 'color_depth', 'exr_codec', 'tiff_codec', 'quality', 'compression')}, "
         "'flags': {'persistent': s.render.use_persistent_data, "
         "'adaptive': getattr(getattr(s, 'cycles', None), 'use_adaptive_sampling', None), "
         "'adaptive_thr': getattr(getattr(s, 'cycles', None), 'adaptive_threshold', None), "
@@ -418,7 +474,7 @@ def _probe_blend(job_id):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=180,
+            timeout=600,   # heavy scenes can take minutes to open
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         found = None
@@ -444,6 +500,7 @@ def _probe_blend(job_id):
                     job["scenes_list"] = found.get("scenes", [])
                     job["scene_samples"] = int(found.get("samples", 0))
                     job["blend_flags"] = found.get("flags", {}) or {}
+                    job["blend_img"] = found.get("img", {}) or {}
                     job["output_path"] = resolve_output(job)
                     push_log(
                         f"[PROBE OK] {os.path.basename(blend_path)} :: Scene '{job['scene_name']}' | {job['frame_start']}-{job['frame_end']} | {job['res']} | {job['engine']} ({job['scene_samples']} smp)",
@@ -747,8 +804,18 @@ def resolve_output(job):
     return ntpath.join(folder, name)
 
 
-EXR_CODECS = ("NONE", "ZIP", "ZIPS", "PIZ", "PXR24", "RLE", "B44", "B44A", "DWAA", "DWAB")
+EXR_CODECS = ("NONE", "ZIP", "PIZ", "DWAA", "DWAB", "HTJ2K", "ZIPS", "RLE", "PXR24", "B44", "B44A")
 TIFF_CODECS = ("NONE", "DEFLATE", "LZW", "PACKBITS")
+# What Blender (5.x) offers per format in Render > Output (checked against the Python API)
+FORMAT_SPECS = {
+    "PNG": {"color": ("BW", "RGB", "RGBA"), "depth": ("8", "16"), "compression": True},
+    "JPEG": {"color": ("BW", "RGB"), "quality": True},
+    "WEBP": {"color": ("BW", "RGB", "RGBA"), "quality": True},
+    "AVIF": {"color": ("RGB", "RGBA"), "depth": ("8", "10", "12"), "quality": True},
+    "TIFF": {"color": ("BW", "RGB", "RGBA"), "depth": ("8", "16"), "codec": TIFF_CODECS, "codec_prop": "tiff_codec"},
+    "OPEN_EXR": {"color": ("BW", "RGB", "RGBA"), "depth": ("16", "32"), "codec": EXR_CODECS, "codec_prop": "exr_codec", "quality": True},
+    "OPEN_EXR_MULTILAYER": {"color": ("BW", "RGB", "RGBA"), "depth": ("16", "32"), "codec": EXR_CODECS, "codec_prop": "exr_codec", "quality": True},
+}
 
 
 def build_command(blender_exe, job, factory_startup=False, start_override=None):
@@ -770,7 +837,7 @@ def build_command(blender_exe, job, factory_startup=False, start_override=None):
         cmd += ["-E", eng]
 
     fmt = (job.get("format_override") or "SCENE").upper()
-    if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP", "TIFF"):
+    if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP", "TIFF", "AVIF"):
         cmd += ["-F", fmt]
 
     out_path = resolve_output(job)
@@ -806,24 +873,26 @@ def build_command(blender_exe, job, factory_startup=False, start_override=None):
     if len(py_parts) > 2:
         cmd += ["--python-expr", "; ".join(py_parts)]
 
-    # Per-format output settings (separate expression, so a value Blender rejects
-    # can't stop the settings above from being applied).
+    # Per-format output settings, like Blender's Output panel (separate expression, so a value
+    # Blender rejects can't stop the settings above from being applied).
     eff = fmt if fmt != "SCENE" else (job.get("format") or "").upper()
+    spec = FORMAT_SPECS.get(eff, {})
     fs = []
-    q = int(job.get("fmt_quality") or 0)
-    if q > 0 and eff in ("JPEG", "WEBP"):
-        fs.append(f"im.quality={min(100, q)}")
-    comp = str(job.get("fmt_compression", "")).strip()
-    if comp.isdigit() and eff == "PNG":
-        fs.append(f"im.compression={min(100, int(comp))}")
+    color = str(job.get("fmt_color") or "").upper()
+    if color in spec.get("color", ()) and not job.get("alpha"):      # ALPHA already forces RGBA
+        fs.append(f"im.color_mode='{color}'")
     depth = str(job.get("fmt_depth") or "")
-    if (eff in ("PNG", "TIFF") and depth in ("8", "16")) or (eff in ("OPEN_EXR", "OPEN_EXR_MULTILAYER") and depth in ("16", "32")):
+    if depth in spec.get("depth", ()):
         fs.append(f"im.color_depth='{depth}'")
     codec = str(job.get("fmt_codec") or "").upper()
-    if eff in ("OPEN_EXR", "OPEN_EXR_MULTILAYER") and codec in EXR_CODECS:
-        fs.append(f"im.exr_codec='{codec}'")
-    elif eff == "TIFF" and codec in TIFF_CODECS:
-        fs.append(f"im.tiff_codec='{codec}'")
+    if codec in spec.get("codec", ()):
+        fs.append(f"im.{spec['codec_prop']}='{codec}'")
+    q = int(job.get("fmt_quality") or 0)
+    if q > 0 and spec.get("quality"):
+        fs.append(f"im.quality={min(100, q)}")
+    comp = str(job.get("fmt_compression", "")).strip()
+    if comp.isdigit() and spec.get("compression"):
+        fs.append(f"im.compression={min(100, int(comp))}")
     if fs:
         cmd += ["--python-expr", "import bpy; im=bpy.context.scene.render.image_settings; " + "; ".join(fs)]
 
@@ -969,7 +1038,8 @@ def render_worker():
             attempted.add(job_id)
             job_index += 1
             job_count = job_index + sum(1 for j in STATE["queue"] if _eligible(j, attempted, initial_errors))
-            missing = not os.path.exists(job["blend_path"])
+            is_raw = job.get("render_mode") == "raw"
+            missing = (not is_raw) and not os.path.exists(job["blend_path"])
             if missing:
                 job["status"] = "error"
         if missing:
@@ -989,20 +1059,28 @@ def render_worker():
             f_end = int(job.get("single_frame", 1) if is_single else job.get("frame_end", 250))
             f_step = 1 if is_single else max(1, int(job.get("frame_step", 1)))
             total_frames = 1 if is_single else max(1, ((f_end - f_start) // f_step) + 1)
+            if is_raw:
+                f_start, f_end, total_frames = raw_frame_info(job.get("raw_cmd", ""))
+                f_step = 1
             STATE["progress"] = new_progress(f_start, f_end, total_frames)
             STATE["progress"]["job_index"] = job_index
             STATE["progress"]["job_count"] = job_count
         save_config()      # status "running" on disk: after a power cut the job is found and resumed
         push_state()
 
-        if not os.path.exists(blender_exe):
+        if not is_raw and not os.path.exists(blender_exe):
             push_log(f"[FATAL] Blender executable not found: {blender_exe} - pick one in the BLENDER list at the top", "err")
             with STATE_LOCK:
                 job["status"] = "error"
             break
 
         attempts = 0
-        max_attempts = 3 if auto_retry else 1
+        max_attempts = 1 if is_raw else (3 if auto_retry else 1)   # RAW: we can't know how to resume it
+        if is_raw and not (job.get("raw_cmd") or "").strip():
+            push_log(f"[RAW] {job['name']} :: the command box is empty - nothing to run", "warn")
+            with STATE_LOCK:
+                job["status"] = "error"
+            continue
         resume_from = int(resume_at) if (resume_at is not None and not is_single) else None
         if resume_from is not None:
             # settings changed while paused: keep the resume point inside the (new) frame range
@@ -1021,7 +1099,7 @@ def render_worker():
 
         while attempts < max_attempts and not ABORT_FLAG and not PAUSE_FLAG:
             attempts += 1
-            cmd = build_command(blender_exe, job, factory_startup=factory_startup,
+            cmd = raw_command(job) if is_raw else build_command(blender_exe, job, factory_startup=factory_startup,
                                 start_override=None if is_single else resume_from)
             push_log(f"[JOB {job_index}/{job_count} {job['name']}] Attempt {attempts}/{max_attempts}", "sys")
             push_log("$ " + fmt_cmd(cmd, "cmd"), "cmd")
@@ -1162,6 +1240,9 @@ def render_worker():
             if ABORT_FLAG:
                 push_log(f"[ABORTED] Job {job['name']} terminated by user.", "warn")
                 break
+            if PAUSE_FLAG and is_raw:
+                push_log(f"[STOPPED] {job['name']} :: RAW commands can't be resumed - it will run from the start next time", "warn")
+                break
             if PAUSE_FLAG:
                 push_log(f"[PAUSED] {job['name']} :: will continue from frame {job.get('resume_at', f_start)} (press LAUNCH to resume)", "warn")
                 break
@@ -1184,6 +1265,8 @@ def render_worker():
             if ABORT_FLAG:
                 job["status"] = "ready"
                 job.pop("resume_at", None)
+            elif PAUSE_FLAG and is_raw:
+                job["status"] = "ready"
             elif PAUSE_FLAG:
                 job["status"] = "paused"
                 job.setdefault("resume_at", resume_from if resume_from is not None else f_start)
@@ -1433,7 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/state":
             with STATE_LOCK:
-                body = json.dumps(STATE, ensure_ascii=False).encode("utf-8")
+                body = json.dumps(dict(state_snapshot(), logs=list(STATE.get("logs", []))), ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1481,6 +1564,24 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"result": res})
             return
 
+        if parsed.path == "/api/queue/add_raw":
+            jid = uuid.uuid4().hex[:8]
+            with STATE_LOCK:
+                n = 1 + sum(1 for j in STATE["queue"] if j.get("render_mode") == "raw")
+                STATE["queue"].append({
+                    "id": jid, "blend_path": "", "name": f"RAW COMMAND {n}", "render_mode": "raw",
+                    "raw_cmd": "", "raw_shell": "ps", "enabled": True, "status": "ready",
+                    "frame_start": 1, "frame_end": 1, "frame_step": 1, "single_frame": 1,
+                    "scene_name": "", "scenes_list": [], "samples": 0, "scene_samples": 0,
+                    "output_path": "", "out_dir": "", "out_name": "", "engine": "SCENE", "scene_engine": "",
+                    "res": "?", "format": "", "format_override": "SCENE", "skip_existing": False, "alpha": False,
+                    "extra_args": "", "last_frame": None, "blend_flags": {},
+                })
+            save_config()
+            push_state()
+            self._send_json({"ok": True, "id": jid})
+            return
+
         if parsed.path == "/api/queue/add":
             paths = body.get("paths", [])
             ids = add_blend_files(paths, auto_probe=True)
@@ -1519,7 +1620,7 @@ class Handler(BaseHTTPRequestHandler):
                 "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
-                "persistent", "adaptive", "adaptive_thr", "denoise",
+                "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color",
                 "extra_args", "enabled", "status"
             )
             with STATE_LOCK:
@@ -1616,7 +1717,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["status"] = "pausing"
             if ACTIVE_PROC is not None:
                 try:
-                    ACTIVE_PROC.terminate()
+                    kill_proc(ACTIVE_PROC)
                 except Exception:
                     pass
             push_state()
@@ -1631,7 +1732,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["status"] = "aborting"
             if ACTIVE_PROC is not None:
                 try:
-                    ACTIVE_PROC.terminate()
+                    kill_proc(ACTIVE_PROC)
                 except Exception:
                     pass
             push_state()
@@ -1669,7 +1770,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"cmd": ""})
                 return
             sep = " && " if shell == "cmd" else "; "
-            chain = sep.join(fmt_cmd(build_command(bexe, j, factory_startup=fs), shell) for j in jobs)
+            chain = sep.join(job_cmd_text(j, shell, bexe, fs) for j in jobs)
             if jid == "__ALL__" and post_action == "sleep":
                 tail = f"timeout /t {post_delay} && rundll32.exe powrprof.dll,SetSuspendState 0,1,0" if shell == "cmd" else f"Start-Sleep -Seconds {post_delay}; rundll32.exe powrprof.dll,SetSuspendState 0,1,0"
                 chain = chain + sep + tail
@@ -1849,7 +1950,7 @@ def main():
     finally:
         if ACTIVE_PROC is not None:
             try:
-                ACTIVE_PROC.terminate()
+                kill_proc(ACTIVE_PROC)
             except Exception:
                 pass
 
