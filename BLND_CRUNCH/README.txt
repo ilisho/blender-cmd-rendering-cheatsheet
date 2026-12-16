@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.6.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.6.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.6.1: hover tooltips on every field and button; PROBE renamed READ FILE; CMD / PS switch on the
+        command preview; NAME gets "_" before the frame number automatically; RESUME stays inside the
+        frame range if you changed START / END while paused; frame list preview next to START / END / STEP.
 v0.6.0: live queue (jobs added/enabled during a render run after the current one); PAUSE / RESUME
         (continues from the next frame, also after closing the app); power-cut recovery (an interrupted
         job comes back PAUSED at its last saved frame); PERSISTENT DATA / NOISE THRESHOLD / DENOISE per job.

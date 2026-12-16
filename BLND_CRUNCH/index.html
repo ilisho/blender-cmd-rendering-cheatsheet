@@ -321,7 +321,9 @@
     background: #000; color: var(--text); border: 1px solid #333; padding: 4px 6px; resize: vertical; }
   .cmd-preview { margin-top: 8px; padding: 6px 8px; background: #0b0b10; border: 1px dashed #333;
     font-size: 0.8em; color: var(--muted); word-break: break-all; user-select: text; }
-  .cmd-preview b { color: var(--text); }
+  .cmd-preview b { color: var(--muted); cursor: pointer; padding: 0 3px; }
+  .cmd-preview b.on { color: var(--orange-hi); }
+  .cmd-preview .shell-sw { margin-right: 6px; white-space: nowrap; }
 
   /* === PROGRESS & CONSOLE === */
   .exec-row {
@@ -537,7 +539,7 @@
     <button class="btn btn-sm" onclick="browseExe()" title="Browse for blender.exe">...</button>
   </div>
   <div class="field-grp">
-    <span class="field-lbl">AFTER DONE:</span>
+    <span class="field-lbl" title="What the PC does when the whole queue is finished (with a countdown you can cancel)">AFTER DONE:</span>
     <select id="postAction" onchange="saveSettings()">
       <option value="none">DO NOTHING</option>
       <option value="sleep">SLEEP PC</option>
@@ -548,7 +550,7 @@
   </div>
   <label class="field-grp" style="cursor:pointer;" title="If Blender crashes, restart it from the last frame automatically">
     <input type="checkbox" id="autoRetry" onchange="saveSettings()" />
-    <span class="field-lbl" style="color:var(--text);">AUTO-RESUME</span>
+    <span class="field-lbl" style="color:var(--text);" title="If Blender crashes, restart it from the frame where it stopped (up to 3 tries)">AUTO-RESUME</span>
   </label>
   <label class="field-grp" style="cursor:pointer;" title="Run with --factory-startup (no third-party addons, cleaner and faster)">
     <input type="checkbox" id="factoryStartup" onchange="saveSettings()" />
@@ -564,11 +566,11 @@
     <div class="panel-head">
       <span>[ 01 // RENDER QUEUE ]</span>
       <div class="right-tools">
-        <button class="btn btn-blue btn-sm" onclick="browseBlends()">+ ADD .BLEND FILES</button>
+        <button class="btn btn-blue btn-sm" onclick="browseBlends()" title="Pick .blend files to add to the queue">+ ADD .BLEND FILES</button>
         <button class="btn btn-sm" onclick="openDropZone()" title="Small always-on-top window that accepts dragged files and folders with their full paths (100% reliable)">&#8681; DROP ZONE</button>
         <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'cmd')" title="Copy the whole queue as one CMD command (&&)">COPY BATCH CMD</button>
         <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'ps')" title="Copy the whole queue as one PowerShell command">COPY PS</button>
-        <button class="btn btn-sm" onclick="clearDone()">CLEAR DONE</button>
+        <button class="btn btn-sm" onclick="clearDone()" title="Remove finished jobs from the queue">CLEAR DONE</button>
       </div>
     </div>
     <div class="add-bar">
@@ -588,9 +590,9 @@
         </div>
       </div>
       <div class="telemetry-bar">
-        <button class="btn btn-orange" id="btnStart" onclick="startRender()">▶ LAUNCH RENDER</button>
+        <button class="btn btn-orange" id="btnStart" onclick="startRender()" title="Render all ticked jobs in order. Jobs added during the render run after the current one. Paused jobs continue where they stopped">▶ LAUNCH RENDER</button>
         <button class="btn" id="btnPause" onclick="pauseRender()" disabled title="Stop after saving the position; LAUNCH continues from the next frame (also after closing the app or a power cut)">❚❚ PAUSE</button>
-        <button class="btn btn-red" id="btnAbort" onclick="abortRender()" disabled>■ ABORT</button>
+        <button class="btn btn-red" id="btnAbort" onclick="abortRender()" disabled title="Stop now. The job will start over next time (use PAUSE to continue later)">■ ABORT</button>
         <div class="prog-wrap">
           <div class="prog-track">
             <div class="prog-fill" id="progFill"></div>
@@ -1191,12 +1193,13 @@ function renderState(st) {
       : `<input type="text" class="scene-inp" value="${esc(j.scene_name)}" placeholder="(active)" onchange="updJob('${j.id}', {scene_name: this.value})" title="Scene name (-S)" />`;
 
     const frameControls = isSingle
-      ? `<div class="field-grp"><span class="field-lbl">FRAME (-f):</span><input type="number" value="${j.single_frame ?? j.frame_start}" onchange="updJob('${j.id}', {single_frame: +this.value})" /></div>`
+      ? `<div class="field-grp"><span class="field-lbl" title="The single frame to render">FRAME (-f):</span><input type="number" value="${j.single_frame ?? j.frame_start}" onchange="updJob('${j.id}', {single_frame: +this.value})" /></div>`
       : isScene
         ? `<span class="badge b-done" style="opacity:0.9;">FROM .BLEND (${j.res && j.res !== '?' ? `${j.frame_start}-${j.frame_end}` : 'AUTO'})</span>`
-        : `<div class="field-grp"><span class="field-lbl">START:</span><input type="number" value="${j.frame_start}" onchange="updJob('${j.id}', {frame_start: +this.value})" /></div>
-           <div class="field-grp"><span class="field-lbl">END:</span><input type="number" value="${j.frame_end}" onchange="updJob('${j.id}', {frame_end: +this.value})" /></div>
-           <div class="field-grp"><span class="field-lbl">STEP:</span><input type="number" min="1" value="${j.frame_step}" onchange="updJob('${j.id}', {frame_step: Math.max(1, +this.value)})" /></div>`;
+        : `<div class="field-grp"><span class="field-lbl" title="First frame to render (-s)">START:</span><input type="number" value="${j.frame_start}" onchange="updJob('${j.id}', {frame_start: +this.value})" /></div>
+           <div class="field-grp"><span class="field-lbl" title="Last frame to render (-e)">END:</span><input type="number" value="${j.frame_end}" onchange="updJob('${j.id}', {frame_end: +this.value})" /></div>
+           <div class="field-grp"><span class="field-lbl" title="Render every Nth frame (-j). 1 = every frame, 2 = every second frame (1, 3, 5...)">STEP:</span><input type="number" min="1" value="${j.frame_step}" onchange="updJob('${j.id}', {frame_step: Math.max(1, +this.value)})" /></div>
+           <span class="out-preview" title="Frames that will be rendered with this START / END / STEP">&rarr; ${framesPreview(j.frame_start, j.frame_end, j.frame_step)}</span>`;
 
     return `
       <div class="job-card ${j.status}">
@@ -1209,19 +1212,19 @@ function renderState(st) {
             <span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>
           </div>
           <div style="display:flex;gap:4px;">
-            <button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" title="Clear all overrides: render exactly as saved in the .blend (-a)">DEFAULT</button>
-            <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Re-read scenes / frames / samples from the .blend">PROBE</button>
-            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy CMD command">CMD</button>
-            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy PowerShell command">PS</button>
-            ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})">RESET</button>` : ''}
-            <button class="btn btn-sm" onclick="reorderJob('${j.id}', -1)" ${idx === 0 ? 'disabled' : ''}>▲</button>
-            <button class="btn btn-sm" onclick="reorderJob('${j.id}', 1)" ${idx === st.queue.length - 1 ? 'disabled' : ''}>▼</button>
-            <button class="btn btn-red btn-sm" onclick="removeJob('${j.id}')">✕</button>
+            <button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" title="Clear all your overrides on this job: render exactly as saved in the .blend">DEFAULT</button>
+            <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>
+            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
+            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>
+            ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})" title="Render this job again from the start (forgets the paused position)">RESET</button>` : ''}
+            <button class="btn btn-sm" onclick="reorderJob('${j.id}', -1)" ${idx === 0 ? 'disabled' : ''} title="Move up in the queue">▲</button>
+            <button class="btn btn-sm" onclick="reorderJob('${j.id}', 1)" ${idx === st.queue.length - 1 ? 'disabled' : ''} title="Move down in the queue">▼</button>
+            <button class="btn btn-red btn-sm" onclick="removeJob('${j.id}')" title="Remove from the queue (the .blend file is not touched)">✕</button>
           </div>
         </div>
         <div class="job-grid">
           <div class="field-grp">
-            <span class="field-lbl">MODE:</span>
+            <span class="field-lbl" title="SCENE DEFAULT = frame range saved in the .blend. CUSTOM RANGE = your START / END / STEP. 1 FRAME = a single frame. All other fields work in every mode.">MODE:</span>
             <select onchange="updJob('${j.id}', {render_mode: this.value})">
               <option value="scene" ${isScene?'selected':''} title="Frame range from the .blend. All other fields still apply.">SCENE DEFAULT (-a)</option>
               <option value="anim" ${mode==='anim'?'selected':''}>CUSTOM RANGE (-s/-e)</option>
@@ -1229,14 +1232,14 @@ function renderState(st) {
             </select>
           </div>
           ${frameControls}
-          <div class="field-grp"><span class="field-lbl">SCENE (-S):</span>${sceneControl}</div>
+          <div class="field-grp"><span class="field-lbl" title="Which scene of the .blend to render. (active) = the one that was active when the file was saved">SCENE (-S):</span>${sceneControl}</div>
           <div class="field-grp">
-            <span class="field-lbl">SAMPLES:</span>
+            <span class="field-lbl" title="Render samples (Cycles / EEVEE). 0 = as saved in the .blend">SAMPLES:</span>
             <input type="number" min="0" value="${j.samples || 0}" placeholder="${j.scene_samples || 0}" title="0 = use scene value (${j.scene_samples || '?'})" onchange="updJob('${j.id}', {samples: Math.max(0, +this.value)})" />
           </div>
           ${renderFlags(j)}
           <div class="field-grp">
-            <span class="field-lbl">ENGINE:</span>
+            <span class="field-lbl" title="Render engine (-E). SCENE = as saved in the .blend">ENGINE:</span>
             <select onchange="updJob('${j.id}', {engine: this.value})">
               <option value="SCENE" ${j.engine==='SCENE'?'selected':''}>SCENE</option>
               <option value="CYCLES" ${j.engine==='CYCLES'?'selected':''}>CYCLES</option>
@@ -1245,7 +1248,7 @@ function renderState(st) {
             </select>
           </div>
           <div class="field-grp">
-            <span class="field-lbl">FMT (-F):</span>
+            <span class="field-lbl" title="Output file format (-F). SCENE = as saved in the .blend. Its extra options appear next to it">FMT (-F):</span>
             <select onchange="updJob('${j.id}', {format_override: this.value})">
               <option value="SCENE" ${(j.format_override||'SCENE')==='SCENE'?'selected':''}>SCENE</option>
               <option value="PNG" ${j.format_override==='PNG'?'selected':''}>PNG</option>
@@ -1259,34 +1262,36 @@ function renderState(st) {
           </div>
           ${fmtExtra(j)}
           <div class="field-grp">
-            <span class="field-lbl">OUT FOLDER:</span>
+            <span class="field-lbl" title="Folder the frames are written to. Empty = output path saved in the .blend">OUT FOLDER:</span>
             <input type="text" class="out-inp" value="${esc(j.out_dir)}" placeholder="(from .blend)" title="Folder to render into" onchange="updJob('${j.id}', {out_dir: this.value})" />
             <button class="btn btn-sm" onclick="browseOut('${j.id}')" title="Pick folder">...</button>
             <button class="btn btn-sm" onclick="openFolder('${esc(j.out_dir).replace(/\\/g, '\\\\')}')" title="Open folder">DIR</button>
           </div>
           <div class="field-grp">
-            <span class="field-lbl">NAME:</span>
-            <input type="text" class="name-inp" value="${esc(j.out_name)}" placeholder="frame_ (#### auto)" title="File name. Frame number (####) is added automatically if you don't type it: web_anim_ -> web_anim_0001.png. Empty = just 0001.png" onchange="updJob('${j.id}', {out_name: this.value})" />
+            <span class="field-lbl" title="File name. &quot;_&quot; and the frame number are added automatically: misty -> misty_0001.png. Empty = 0001.png">NAME:</span>
+            <input type="text" class="name-inp" value="${esc(j.out_name)}" placeholder="frame (_#### auto)" title="File name. _ and the frame number are added automatically: misty -> misty_0001.png (type #### yourself to place it elsewhere). Empty = just 0001.png" onchange="updJob('${j.id}', {out_name: this.value})" />
           </div>
           <span class="out-preview" title="Final output path passed to Blender (-o)">&rarr; ${j.output_path ? esc(j.output_path) : '(output as saved in .blend)'}</span>
           <label class="field-grp" style="cursor:pointer;">
             <input type="checkbox" ${j.skip_existing ? 'checked' : ''} onchange="updJob('${j.id}', {skip_existing: this.checked})" />
-            <span class="field-lbl" style="color:var(--text);">SKIP EXISTING</span>
+            <span class="field-lbl" style="color:var(--text);" title="Frames that already exist in the output folder are not rendered again (Blender's Overwrite = off). Handy to continue an interrupted render. Turn OFF to re-render and replace existing files">SKIP EXISTING</span>
           </label>
           <label class="field-grp" style="cursor:pointer;" title="Film Transparent + Transparent Glass + RGBA output (JPEG / FFMPEG stay RGB)">
             <input type="checkbox" ${j.alpha ? 'checked' : ''} onchange="updJob('${j.id}', {alpha: this.checked})" />
             <span class="field-lbl" style="color:var(--text);">ALPHA</span>
           </label>
           <div class="field-grp">
-            <span class="field-lbl">FLAGS:</span>
+            <span class="field-lbl" title="Extra Blender command-line arguments (optional, for advanced use). Usually empty">FLAGS:</span>
             <input type="text" class="extra-inp" value="${esc(j.extra_args)}" placeholder="-- --cycles-device OPTIX" title="Extra Blender command-line arguments (optional)" onchange="updJob('${j.id}', {extra_args: this.value})" />
           </div>
           <div class="field-grp" style="flex-basis:100%;">
-            <span class="field-lbl">EXTRA PYTHON:</span>
+            <span class="field-lbl" title="Optional Python code run inside Blender right before rendering. The .blend file is not changed">EXTRA PYTHON:</span>
             <textarea class="code-inp" placeholder="# optional: Python run before rendering, e.g. bpy.data.collections['X'].hide_render = True" title="Runs inside Blender after all settings above, right before rendering. The .blend file itself is not changed." onchange="updJob('${j.id}', {py_code: this.value})">${esc(j.py_code)}</textarea>
           </div>
         </div>
-        <div class="cmd-preview" title="The exact command for this job (CMD / PS buttons copy it)"><b>CMD &gt;</b> ${esc(j.cmd_preview || '')}</div>
+        <div class="cmd-preview" title="The exact command for this job. Click CMD / PS to switch; the CMD / PS buttons above copy it">
+          <span class="shell-sw"><b class="${previewShell === 'cmd' ? 'on' : ''}" onclick="setPreviewShell('cmd')">CMD</b>|<b class="${previewShell === 'ps' ? 'on' : ''}" onclick="setPreviewShell('ps')">PS</b> &gt;</span>
+          ${esc(previewShell === 'ps' ? (j.cmd_preview_ps || '') : (j.cmd_preview || ''))}</div>
       </div>`;
   }).join('') + `<div class="empty-state" style="padding:10px;margin-top:8px;">+ drag more .blend files anywhere into this window, or use [+ ADD .BLEND FILES] / [&#8681; DROP ZONE]</div>`;
 }
@@ -1298,6 +1303,26 @@ async function browseBlends() {
     await api('/api/queue/add', { paths: r.result });
   }
 }
+// "12, 14, 16, 18 ... 44 (17 frames)" next to START / END / STEP
+function framesPreview(a, b, st) {
+  a = +a; b = +b; st = Math.max(1, +st || 1);
+  if (!isFinite(a) || !isFinite(b) || b < a) return 'END is before START - nothing to render';
+  const n = Math.floor((b - a) / st) + 1, last = a + (n - 1) * st;
+  const head = [];
+  for (let k = 0; k < Math.min(n, 5); k++) head.push(a + k * st);
+  const list = n <= 6 ? Array.from({ length: n }, (_, k) => a + k * st).join(', ') : head.join(', ') + ' ... ' + last;
+  return `${list} (${n} frame${n === 1 ? '' : 's'})`;
+}
+
+let previewShell = 'cmd';
+try { previewShell = localStorage.getItem('crunch_preview_shell') || 'cmd'; } catch (e) {}
+function setPreviewShell(sh) {
+  previewShell = sh;
+  try { localStorage.setItem('crunch_preview_shell', sh); } catch (e) {}
+  lastQueueSig = '';
+  renderState(appState);
+}
+
 // Persistent Data / Noise Threshold / Denoise: FROM .BLEND (shows what the file has) / ON / OFF
 function renderFlags(j) {
   const f = j.blend_flags || {};

@@ -278,9 +278,9 @@ def push_log(text, level="info"):
 _LAST_STATE_PUSH = [0.0]
 
 
-def _preview(job):
+def _preview(job, shell="cmd"):
     try:
-        return fmt_cmd(build_command(STATE["blender_exe"], job, factory_startup=STATE["factory_startup"]), "cmd")
+        return fmt_cmd(build_command(STATE["blender_exe"], job, factory_startup=STATE["factory_startup"]), shell)
     except Exception as e:
         return f"(cannot build command: {e})"
 
@@ -302,7 +302,7 @@ def push_state(force=True):
             "status": STATE["status"],
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
-            "queue": [dict(j, cmd_preview=_preview(j)) for j in STATE["queue"]],
+            "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps")) for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
             "progress": STATE["progress"],
@@ -737,7 +737,9 @@ def resolve_output(job):
     if fmt == "SCENE":
         fmt = (job.get("format") or "").upper()
     if name and "#" not in name and fmt != "FFMPEG":
-        name += "####"                      # frame number, e.g. web_anim_0001.png
+        if not name.endswith(("_", "-", ".", " ")):
+            name += "_"                     # misty -> misty_0001.png
+        name += "####"                      # frame number
     if not folder:
         return "//" + name                  # next to the .blend file
     if not name:
@@ -1002,6 +1004,13 @@ def render_worker():
         attempts = 0
         max_attempts = 3 if auto_retry else 1
         resume_from = int(resume_at) if (resume_at is not None and not is_single) else None
+        if resume_from is not None:
+            # settings changed while paused: keep the resume point inside the (new) frame range
+            if resume_from > f_end:
+                push_log(f"[RESUME] saved frame {resume_from} is past the new END {f_end} - starting from {f_start}", "warn")
+                resume_from = None
+            elif resume_from < f_start:
+                resume_from = f_start
         job_start_ts = time.time()
         done_set = set()        # frames finished (rendered or skipped)
         if resume_from is not None:
