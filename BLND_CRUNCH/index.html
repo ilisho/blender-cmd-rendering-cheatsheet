@@ -315,6 +315,8 @@
   .job-grid .out-inp { width: 240px; }
   .job-grid .name-inp { width: 150px; }
   .job-grid .thr-inp { width: 62px; }
+  fieldset.lockset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  fieldset.lockset.locked { opacity: 0.5; filter: grayscale(0.6); }
   .fmt-box { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; border: 1px solid #3a2a18;
     background: #120e0a; padding: 4px 8px 4px 6px; position: relative; }
   .fmt-box-title { font-size: 0.75em; color: var(--orange-hi); letter-spacing: 1px; margin-right: 4px; }
@@ -1186,6 +1188,8 @@ function renderState(st) {
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 
   list.innerHTML = st.queue.map((j, idx) => {
+    const locked = !!j.lock && j.render_mode !== 'raw';
+    if (locked) j = lockView(j);
     const bClass = j.status === 'running' ? 'b-running' : j.status === 'done' ? 'b-done' : j.status === 'error' ? 'b-error' : (j.status === 'probing' || j.status === 'paused') ? 'b-probing' : 'b-ready';
     const mode = j.render_mode || 'scene';
     const isSingle = mode === 'single';
@@ -1218,7 +1222,8 @@ function renderState(st) {
             <span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>
           </div>
           <div style="display:flex;gap:4px;">
-            <button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" title="Clear all your overrides on this job: render exactly as saved in the .blend">DEFAULT</button>
+            ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm ${locked ? 'btn-red' : ''}" onclick="updJob('${j.id}', {lock: ${!locked}})" title="${locked ? 'LOCKED: renders 100% as saved in the .blend, every field is ignored (your values are kept). Click to unlock and edit.' : 'Lock this job to the .blend: render exactly as saved in the file, ignore every field below. Your values are kept for when you unlock.'}">${locked ? '&#128274; LOCKED TO .BLEND' : '&#128275; LOCK TO .BLEND'}</button>`}
+            ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" ${locked ? 'disabled' : ''} title="Throw away your changes on this job and refill every field with the .blend's own values">RESET TO FILE</button>`}
             <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>
@@ -1228,7 +1233,7 @@ function renderState(st) {
             <button class="btn btn-red btn-sm" onclick="removeJob('${j.id}')" title="Remove from the queue (the .blend file is not touched)">✕</button>
           </div>
         </div>
-        ${mode === 'raw' ? rawGrid(j) : `        <div class="job-grid">
+        ${mode === 'raw' ? rawGrid(j) : `<fieldset class="lockset ${locked ? 'locked' : ''}" ${locked ? 'disabled' : ''}>        <div class="job-grid">
           <div class="field-grp">
             <span class="field-lbl" title="SCENE DEFAULT = frame range saved in the .blend. CUSTOM RANGE = your START / END / STEP. 1 FRAME = a single frame. All other fields work in every mode.">MODE:</span>
             <select onchange="updJob('${j.id}', {render_mode: this.value})">
@@ -1297,7 +1302,7 @@ function renderState(st) {
             <textarea class="code-inp" placeholder="# optional: Python run before rendering, e.g. bpy.data.collections['X'].hide_render = True" title="Runs inside Blender after all settings above, right before rendering. The .blend file itself is not changed." onchange="updJob('${j.id}', {py_code: this.value})">${esc(j.py_code)}</textarea>
           </div>
         </div>
-`}
+</fieldset>`}
         <div class="cmd-preview" title="The exact command for this job. Click CMD / PS to switch; the CMD / PS buttons above copy it">
           <span class="shell-sw"><b class="${previewShell === 'cmd' ? 'on' : ''}" onclick="setPreviewShell('cmd')">CMD</b>|<b class="${previewShell === 'ps' ? 'on' : ''}" onclick="setPreviewShell('ps')">PS</b> &gt;</span>
           ${esc(previewShell === 'ps' ? (j.cmd_preview_ps || '') : (j.cmd_preview || ''))}</div>
@@ -1365,6 +1370,17 @@ async function fillRaw(id) {
 async function addRawJob() {
   await api('/api/queue/add_raw', {});
   showToast('RAW JOB ADDED - PASTE YOUR COMMAND');
+}
+
+// LOCK TO .BLEND: show what the file itself has (greyed out); the user's own values stay stored
+function lockView(j) {
+  const f = j.blend_flags || {};
+  return Object.assign({}, j, {
+    render_mode: 'scene', scene_name: j.blend_scene || '', samples: 0, engine: 'SCENE', format_override: 'SCENE',
+    out_dir: j.blend_out_dir || '', out_name: j.blend_out_name || '', output_path: '',
+    alpha: false, skip_existing: f.overwrite === false, persistent: '', adaptive: '', adaptive_thr: '', denoise: '',
+    fmt_quality: 0, fmt_compression: '', fmt_depth: '', fmt_codec: '', fmt_color: '', py_code: '', extra_args: '',
+  });
 }
 
 let previewShell = 'cmd';
@@ -1549,17 +1565,19 @@ async function updJob(id, fields) {
 }
 async function resetToSceneDefault(id) {
   playBeep(660, 0.04);
+  const rj = (appState.queue || []).find(q => q.id === id) || {};
   await api('/api/queue/update', {
     id,
     fields: {
       render_mode: 'scene',
-      scene_name: '',
+      scene_name: rj.blend_scene || '',
       samples: 0,
       engine: 'SCENE',
       format_override: 'SCENE',
-      out_dir: '',
-      out_name: '',
+      out_dir: rj.blend_out_dir || '',
+      out_name: rj.blend_out_name || '',
       alpha: false,
+      skip_existing: true,
       fmt_quality: 0,
       fmt_compression: '',
       fmt_depth: '',
@@ -1573,7 +1591,7 @@ async function resetToSceneDefault(id) {
       extra_args: '',
     }
   });
-  showToast('RESET TO .BLEND DEFAULTS (-a)');
+  showToast('RESET: ALL FIELDS = .BLEND VALUES');
 }
 async function probeJob(id) { playBeep(520, 0.04); await api('/api/queue/probe', { id }); }
 async function removeJob(id) { await api('/api/queue/remove', { id }); }

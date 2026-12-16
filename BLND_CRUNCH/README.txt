@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.7.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.7.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.7.1: LOCK TO .BLEND per job (renders 100% as saved, fields greyed out with the file values, your
+        values kept for when you unlock); DEFAULT -> RESET TO FILE (refills every field from the .blend);
+        READ FILE no longer overwrites the output folder / scene / engine you changed.
 v0.7.0: RAW / FREEHAND mode - paste any CMD or PowerShell command and the queue runs it as typed
         (progress still shown); "+ RAW JOB" button; format options box like Blender's Output panel
         (COLOR BW/RGB/RGBA, DEPTH, CODEC incl. lossy DWAA/DWAB + QUALITY, COMPRESS) showing the .blend's
@@ -47,6 +50,9 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- LOCK TO .BLEND: one click and the job renders exactly as saved in the .blend - all fields go grey and
+  show the file's values. Unlock and your own values are back. RESET TO FILE throws your changes away
+  and refills every field from the .blend.
 - RAW / FREEHAND: MODE -> RAW / FREEHAND (or "+ RAW JOB" for a job without a .blend). Paste any
   command; SHELL picks PowerShell (multi-line scripts, & { ... }, $variables) or CMD. FILL FROM
   SETTINGS starts from the command the normal settings would make. No auto-resume / resume for RAW.

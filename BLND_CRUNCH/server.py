@@ -460,7 +460,7 @@ def _probe_blend(job_id):
         "'scene_name': s.name, 'scenes': [sc.name for sc in bpy.data.scenes], "
         "'img': {k: getattr(s.render.image_settings, k, None) for k in "
         "('color_mode', 'color_depth', 'exr_codec', 'tiff_codec', 'quality', 'compression')}, "
-        "'flags': {'persistent': s.render.use_persistent_data, "
+        "'flags': {'persistent': s.render.use_persistent_data, 'overwrite': s.render.use_overwrite, "
         "'adaptive': getattr(getattr(s, 'cycles', None), 'use_adaptive_sampling', None), "
         "'adaptive_thr': getattr(getattr(s, 'cycles', None), 'adaptive_threshold', None), "
         "'denoise': getattr(getattr(s, 'cycles', None), 'use_denoising', None)}, "
@@ -491,13 +491,20 @@ def _probe_blend(job_id):
                     job["frame_end"] = int(found.get("frame_end", 250))
                     job["frame_step"] = max(1, int(found.get("frame_step", 1)))
                     job["single_frame"] = int(found.get("frame_current", job["frame_start"]))
-                    job["out_dir"], job["out_name"] = split_out(found.get("output_path", ""))
-                    job["engine"] = found.get("engine", "SCENE")
+                    first = not job.get("probed")
+                    job["blend_out_dir"], job["blend_out_name"] = split_out(found.get("output_path", ""))
+                    job["blend_scene"] = found.get("scene_name", "")
+                    if first or not (job.get("out_dir") or job.get("out_name")):
+                        job["out_dir"], job["out_name"] = job["blend_out_dir"], job["blend_out_name"]
+                    if first or (job.get("engine") or "SCENE") in ("SCENE", job.get("scene_engine")):
+                        job["engine"] = found.get("engine", "SCENE")
                     job["scene_engine"] = found.get("engine", "")
                     job["res"] = f"{found.get('res_x', 1920)}x{found.get('res_y', 1080)}"
                     job["format"] = found.get("format", "PNG")
-                    job["scene_name"] = found.get("scene_name", "")
+                    if first or not job.get("scene_name"):
+                        job["scene_name"] = found.get("scene_name", "")
                     job["scenes_list"] = found.get("scenes", [])
+                    job["probed"] = True
                     job["scene_samples"] = int(found.get("samples", 0))
                     job["blend_flags"] = found.get("flags", {}) or {}
                     job["blend_img"] = found.get("img", {}) or {}
@@ -818,7 +825,22 @@ FORMAT_SPECS = {
 }
 
 
+LOCK_CLEAR = {
+    "render_mode": "scene", "scene_name": "", "samples": 0, "engine": "SCENE", "format_override": "SCENE",
+    "out_dir": "", "out_name": "", "alpha": False, "skip_existing": False, "persistent": "", "adaptive": "",
+    "adaptive_thr": "", "denoise": "", "fmt_quality": 0, "fmt_compression": "", "fmt_depth": "", "fmt_codec": "",
+    "fmt_color": "", "py_code": "", "extra_args": "",
+}
+
+
 def build_command(blender_exe, job, factory_startup=False, start_override=None):
+    if job.get("lock"):
+        # LOCK TO .BLEND: ignore every override - render 100 % as saved in the file (your values stay stored)
+        job = dict(job, **LOCK_CLEAR)
+    return _build_command(blender_exe, job, factory_startup, start_override)
+
+
+def _build_command(blender_exe, job, factory_startup=False, start_override=None):
     """Every field that is set is passed in every mode. Untouched fields (SCENE / 0 / empty)
     keep the value saved in the .blend. MODE only decides the frames:
     SCENE DEFAULT = frame range from the .blend (-a), CUSTOM RANGE = -s/-e/-j, 1 FRAME = -f."""
@@ -1053,8 +1075,8 @@ def render_worker():
             blender_exe = resolve_exe(STATE["blender_exe"])
             auto_retry = STATE["auto_retry"]
             factory_startup = STATE["factory_startup"]
-            is_single = (job.get("render_mode") == "single")
-            is_scene = (job.get("render_mode") or "scene") == "scene"
+            is_single = (job.get("render_mode") == "single") and not job.get("lock")
+            is_scene = (job.get("render_mode") or "scene") == "scene" or bool(job.get("lock"))
             f_start = int(job.get("single_frame", 1) if is_single else job.get("frame_start", 1))
             f_end = int(job.get("single_frame", 1) if is_single else job.get("frame_end", 250))
             f_step = 1 if is_single else max(1, int(job.get("frame_step", 1)))
@@ -1620,7 +1642,7 @@ class Handler(BaseHTTPRequestHandler):
                 "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
-                "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color",
+                "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color", "lock",
                 "extra_args", "enabled", "status"
             )
             with STATE_LOCK:
