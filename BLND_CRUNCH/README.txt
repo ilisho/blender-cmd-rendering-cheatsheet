@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.5.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.6.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.6.0: live queue (jobs added/enabled during a render run after the current one); PAUSE / RESUME
+        (continues from the next frame, also after closing the app); power-cut recovery (an interrupted
+        job comes back PAUSED at its last saved frame); PERSISTENT DATA / NOISE THRESHOLD / DENOISE per job.
 v0.5.1: the server console closes by itself ~30 s after the app window is closed - but only when
         nothing is rendering / counting down / probing / updating; no more red "connection aborted" text.
 v0.5.0: self-update - the app checks GitHub on start (and via the button at the top); when a new
@@ -36,6 +39,12 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- LIVE QUEUE: add or enable jobs while rendering - they start after the current one.
+- PAUSE: stops Blender and remembers the last finished frame (only the frame in progress is lost).
+  LAUNCH / RESUME RENDER continues from the next frame. The position is saved after every frame,
+  so after a power cut or crash the job shows up as PAUSED @ <frame> on the next start.
+  RESET starts the job over.
+- PERSISTENT / NOISE THR (+ value) / DENOISE: BLEND (shows what the .blend has) / ON / OFF.
 - UPDATES: button at the top. Git copies update with git pull (refused if this copy has unpushed
   changes), ZIP copies download the new files from GitHub. config.json is always kept.
 - BLENDER: pick from the list of found installs (with versions) or "blender (PATH)" to use

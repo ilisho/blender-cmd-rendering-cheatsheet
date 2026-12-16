@@ -180,7 +180,9 @@ STATE = {
 
 ACTIVE_PROC = None
 ABORT_FLAG = False
+PAUSE_FLAG = False
 CANCEL_POST_FLAG = False
+RECOVERED = []   # jobs found interrupted (power cut / crash) at startup
 
 
 def save_config():
@@ -220,7 +222,10 @@ def load_config():
             STATE["known_dirs"] = [d for d in data["known_dirs"] if isinstance(d, str)]
         if isinstance(data.get("queue"), list):
             for j in data["queue"]:
-                if j.get("status") in ("running", "probing"):
+                if j.get("status") == "running" and j.get("resume_at") is not None:
+                    j["status"] = "paused"      # PC / app went down mid-render: continue from the last saved frame
+                    RECOVERED.append((j.get("name", "?"), j["resume_at"]))
+                elif j.get("status") in ("running", "probing", "pausing"):
                     j["status"] = "ready"
                 j.setdefault("render_mode", "scene")
                 j.setdefault("single_frame", j.get("frame_start", 1))
@@ -233,7 +238,8 @@ def load_config():
                     j["out_dir"], j["out_name"] = split_out(j.get("output_path", ""))
                 j.setdefault("out_name", "")
                 j.setdefault("scene_engine", "")
-                for k, v in (("fmt_quality", 0), ("fmt_compression", ""), ("fmt_depth", ""), ("fmt_codec", ""), ("py_code", "")):
+                for k, v in (("fmt_quality", 0), ("fmt_compression", ""), ("fmt_depth", ""), ("fmt_codec", ""), ("py_code", ""),
+                             ("persistent", ""), ("adaptive", ""), ("adaptive_thr", ""), ("denoise", ""), ("blend_flags", {})):
                     j.setdefault(k, v)
             STATE["queue"] = data["queue"]
     except Exception:
@@ -398,6 +404,10 @@ def _probe_blend(job_id):
         "'res_x': s.render.resolution_x, 'res_y': s.render.resolution_y, "
         "'format': s.render.image_settings.file_format, "
         "'scene_name': s.name, 'scenes': [sc.name for sc in bpy.data.scenes], "
+        "'flags': {'persistent': s.render.use_persistent_data, "
+        "'adaptive': getattr(getattr(s, 'cycles', None), 'use_adaptive_sampling', None), "
+        "'adaptive_thr': getattr(getattr(s, 'cycles', None), 'adaptive_threshold', None), "
+        "'denoise': getattr(getattr(s, 'cycles', None), 'use_denoising', None)}, "
         "'samples': cyc_s if s.render.engine == 'CYCLES' else eev_s"
         "}))"
     )
@@ -433,6 +443,7 @@ def _probe_blend(job_id):
                     job["scene_name"] = found.get("scene_name", "")
                     job["scenes_list"] = found.get("scenes", [])
                     job["scene_samples"] = int(found.get("samples", 0))
+                    job["blend_flags"] = found.get("flags", {}) or {}
                     job["output_path"] = resolve_output(job)
                     push_log(
                         f"[PROBE OK] {os.path.basename(blend_path)} :: Scene '{job['scene_name']}' | {job['frame_start']}-{job['frame_end']} | {job['res']} | {job['engine']} ({job['scene_samples']} smp)",
@@ -515,6 +526,11 @@ def add_blend_files(paths, auto_probe=True):
                 "fmt_depth": "",        # "8" / "16" / "32", "" = from .blend
                 "fmt_codec": "",        # EXR / TIFF codec, "" = from .blend
                 "py_code": "",          # extra Python run before rendering
+                "persistent": "",       # Persistent Data: "" = from .blend, "on" / "off"
+                "adaptive": "",         # Cycles Noise Threshold (adaptive sampling): "" / "on" / "off"
+                "adaptive_thr": "",     # its value, "" = from .blend
+                "denoise": "",          # Cycles render denoise: "" / "on" / "off"
+                "blend_flags": {},      # what the .blend itself has (read by PROBE), shown in the UI
                 "extra_args": "",
                 "enabled": True,
                 "status": "ready",
@@ -772,6 +788,19 @@ def build_command(blender_exe, job, factory_startup=False, start_override=None):
         )
     if job.get("alpha"):
         py_parts.append(ALPHA_EXPR)
+    onoff = lambda v: {"on": "True", "off": "False"}.get(str(v or "").lower())
+    if onoff(job.get("persistent")):
+        py_parts.append(f"s.render.use_persistent_data={onoff(job.get('persistent'))}")
+    if onoff(job.get("adaptive")):
+        py_parts.append(f"(setattr(s.cycles,'use_adaptive_sampling',{onoff(job.get('adaptive'))}) if hasattr(s,'cycles') else None)")
+    try:
+        thr = float(str(job.get("adaptive_thr") or "").replace(",", "."))
+    except ValueError:
+        thr = 0.0
+    if thr > 0:
+        py_parts.append(f"(setattr(s.cycles,'adaptive_threshold',{thr}) if hasattr(s,'cycles') else None)")
+    if onoff(job.get("denoise")):
+        py_parts.append(f"(setattr(s.cycles,'use_denoising',{onoff(job.get('denoise'))}) if hasattr(s,'cycles') else None)")
     if len(py_parts) > 2:
         cmd += ["--python-expr", "; ".join(py_parts)]
 
@@ -900,17 +929,26 @@ def ticker():
             push_state(force=False)
 
 
+def _eligible(j, attempted, initial_errors):
+    if not j.get("enabled") or j["id"] in attempted:
+        return False
+    stt = j.get("status")
+    return stt in ("ready", "paused", "probing") or (stt == "error" and j["id"] in initial_errors)
+
+
 def render_worker():
-    global ACTIVE_PROC, ABORT_FLAG, CANCEL_POST_FLAG
+    global ACTIVE_PROC, ABORT_FLAG, PAUSE_FLAG, CANCEL_POST_FLAG
     ABORT_FLAG = False
+    PAUSE_FLAG = False
     CANCEL_POST_FLAG = False
     with STATE_LOCK:
         STATE["status"] = "running"
         STATE["countdown_sec"] = 0
-        # Snapshot of the jobs to run. Each job is attempted ONCE per launch.
-        # (Old version picked "error" jobs again and again -> endless loop on a
-        # missing/broken .blend.)
-        run_ids = [j["id"] for j in STATE["queue"] if j.get("enabled") and j.get("status") in ("ready", "error", "probing")]
+        # LIVE queue: after each job the next ready / paused one is picked, so jobs added or enabled
+        # DURING a render run too. Each job is attempted once per launch; "error" jobs only if they
+        # were already there at launch (no endless loop on a broken .blend).
+        initial_errors = {j["id"] for j in STATE["queue"] if j.get("status") == "error"}
+        run_ids = [j["id"] for j in STATE["queue"] if _eligible(j, set(), initial_errors)]
     push_state()
     push_log("========================================================", "sys")
     push_log(">>> BLND//CRUNCH :: RENDER QUEUE EXECUTION INITIATED <<<", "sys")
@@ -918,13 +956,17 @@ def render_worker():
     if not run_ids:
         push_log("[WARN] No enabled jobs in queue to render! (press RESET on done jobs to render them again)", "warn")
 
-    for job_index, job_id in enumerate(run_ids, 1):
-        if ABORT_FLAG:
-            break
+    attempted = set()
+    job_index = 0
+    while not ABORT_FLAG and not PAUSE_FLAG:
         with STATE_LOCK:
-            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
-            if not job or not job.get("enabled"):
-                continue
+            job = next((j for j in STATE["queue"] if _eligible(j, attempted, initial_errors)), None)
+            if job is None:
+                break
+            job_id = job["id"]
+            attempted.add(job_id)
+            job_index += 1
+            job_count = job_index + sum(1 for j in STATE["queue"] if _eligible(j, attempted, initial_errors))
             missing = not os.path.exists(job["blend_path"])
             if missing:
                 job["status"] = "error"
@@ -933,6 +975,7 @@ def render_worker():
             push_state()
             continue
         with STATE_LOCK:
+            resume_at = job.get("resume_at") if job.get("status") == "paused" else None
             job["status"] = "running"
             STATE["active_job_id"] = job_id
             blender_exe = resolve_exe(STATE["blender_exe"])
@@ -946,7 +989,8 @@ def render_worker():
             total_frames = 1 if is_single else max(1, ((f_end - f_start) // f_step) + 1)
             STATE["progress"] = new_progress(f_start, f_end, total_frames)
             STATE["progress"]["job_index"] = job_index
-            STATE["progress"]["job_count"] = len(run_ids)
+            STATE["progress"]["job_count"] = job_count
+        save_config()      # status "running" on disk: after a power cut the job is found and resumed
         push_state()
 
         if not os.path.exists(blender_exe):
@@ -957,17 +1001,20 @@ def render_worker():
 
         attempts = 0
         max_attempts = 3 if auto_retry else 1
-        resume_from = None
+        resume_from = int(resume_at) if (resume_at is not None and not is_single) else None
         job_start_ts = time.time()
         done_set = set()        # frames finished (rendered or skipped)
+        if resume_from is not None:
+            done_set.update(range(f_start, resume_from, f_step))   # already rendered before the pause
+            push_log(f"[RESUME] {job['name']} :: continuing from frame {resume_from}", "ok")
         render_times = []       # seconds per really rendered frame
         success = False
 
-        while attempts < max_attempts and not ABORT_FLAG:
+        while attempts < max_attempts and not ABORT_FLAG and not PAUSE_FLAG:
             attempts += 1
             cmd = build_command(blender_exe, job, factory_startup=factory_startup,
                                 start_override=None if is_single else resume_from)
-            push_log(f"[JOB {job_index}/{len(run_ids)} {job['name']}] Attempt {attempts}/{max_attempts}", "sys")
+            push_log(f"[JOB {job_index}/{job_count} {job['name']}] Attempt {attempts}/{max_attempts}", "sys")
             push_log("$ " + fmt_cmd(cmd, "cmd"), "cmd")
 
             try:
@@ -991,7 +1038,7 @@ def render_worker():
             save_error = False
 
             for raw_line in proc.stdout:
-                if ABORT_FLAG:
+                if ABORT_FLAG or PAUSE_FLAG:
                     break
                 line = raw_line.rstrip("\r\n")
                 if not line:
@@ -1056,6 +1103,9 @@ def render_worker():
                         if fr is None:
                             fr = -1_000_000 - len(done_set)
                         done_set.add(fr)
+                        if fr > -1_000_000:
+                            job["last_frame"] = fr
+                            job["resume_at"] = fr + f_step
                         p["frames_skipped"] += 1
                         important = True
 
@@ -1070,12 +1120,16 @@ def render_worker():
                         if m_sav:
                             p["last_saved"] = os.path.basename(m_sav.group(1))
                         job["last_frame"] = fr
+                        if fr is not None:
+                            job["resume_at"] = fr + f_step   # where PAUSE / power-cut recovery continues
                         p["frame_fraction"] = 0.0
                         frame_t0 = time.time()   # next frame's timer starts now
                         important = True
 
                     recalc_progress(p, done_set, render_times, job_start_ts)
                 push_state(force=important)
+                if important:
+                    save_config()   # frame finished -> position is on disk
 
                 # Addons like Substance 3D spawn child processes that inherit the stdout pipe,
                 # so `for raw_line in proc.stdout` would block forever after `Blender quit`.
@@ -1099,6 +1153,9 @@ def render_worker():
             if ABORT_FLAG:
                 push_log(f"[ABORTED] Job {job['name']} terminated by user.", "warn")
                 break
+            if PAUSE_FLAG:
+                push_log(f"[PAUSED] {job['name']} :: will continue from frame {job.get('resume_at', f_start)} (press LAUNCH to resume)", "warn")
+                break
 
             if rc == 0:
                 success = True
@@ -1117,8 +1174,13 @@ def render_worker():
             p = STATE["progress"]
             if ABORT_FLAG:
                 job["status"] = "ready"
+                job.pop("resume_at", None)
+            elif PAUSE_FLAG:
+                job["status"] = "paused"
+                job.setdefault("resume_at", resume_from if resume_from is not None else f_start)
             elif success:
                 job["status"] = "done"
+                job.pop("resume_at", None)
                 p["frames_done"] = p["frames_total"]
                 p["frames_left"] = 0
                 p["percent"] = 100.0
@@ -1138,7 +1200,9 @@ def render_worker():
         post_delay = int(STATE["post_delay"])
         STATE["active_job_id"] = None
 
-    if not ABORT_FLAG and run_ids:
+    if PAUSE_FLAG and not ABORT_FLAG:
+        push_log(">>> QUEUE PAUSED :: press LAUNCH RENDER to continue <<<", "warn")
+    if not ABORT_FLAG and not PAUSE_FLAG and attempted:
         push_log(">>> ALL QUEUED RENDER JOBS FINISHED <<<", "ok")
         if post_action in ("sleep", "shutdown"):
             with STATE_LOCK:
@@ -1147,7 +1211,7 @@ def render_worker():
             push_state()
             push_log(f"[POST-ACTION] {post_action.upper()} in {post_delay}s... Click CANCEL to abort!", "warn")
             for rem in range(post_delay, 0, -1):
-                if CANCEL_POST_FLAG or ABORT_FLAG:
+                if CANCEL_POST_FLAG or ABORT_FLAG or PAUSE_FLAG:
                     push_log(f"[POST-ACTION] {post_action.upper()} cancelled by user.", "ok")
                     break
                 with STATE_LOCK:
@@ -1396,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
-        global ABORT_FLAG, ACTIVE_PROC, CANCEL_POST_FLAG
+        global ABORT_FLAG, PAUSE_FLAG, ACTIVE_PROC, CANCEL_POST_FLAG
         if not (self._host_ok() and self._post_ok()):
             self._deny()
             return
@@ -1446,6 +1510,7 @@ class Handler(BaseHTTPRequestHandler):
                 "render_mode", "frame_start", "frame_end", "frame_step", "single_frame",
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
+                "persistent", "adaptive", "adaptive_thr", "denoise",
                 "extra_args", "enabled", "status"
             )
             with STATE_LOCK:
@@ -1454,6 +1519,9 @@ class Handler(BaseHTTPRequestHandler):
                     for k in allowed:
                         if k in fields:
                             job[k] = fields[k]
+                    if fields.get("status") == "ready":      # RESET: forget a paused / interrupted position
+                        job.pop("resume_at", None)
+                        job["last_frame"] = None
                     job["output_path"] = resolve_output(job)
             save_config()
             push_state()
@@ -1524,10 +1592,25 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/render/start":
             with STATE_LOCK:
-                if STATE["status"] in ("running", "countdown", "aborting"):
+                if STATE["status"] in ("running", "countdown", "aborting", "pausing"):
                     self._send_json({"ok": False, "msg": "Already running"})
                     return
             threading.Thread(target=render_worker, daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/render/pause":
+            PAUSE_FLAG = True
+            CANCEL_POST_FLAG = True
+            with STATE_LOCK:
+                if STATE["status"] == "running":
+                    STATE["status"] = "pausing"
+            if ACTIVE_PROC is not None:
+                try:
+                    ACTIVE_PROC.terminate()
+                except Exception:
+                    pass
+            push_state()
             self._send_json({"ok": True})
             return
 
@@ -1735,6 +1818,8 @@ def main():
         add_blend_files(initial_blends, auto_probe=True)
 
     push_log(f"BLND//CRUNCH v{APP_VERSION} :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    for nm, fr in RECOVERED:
+        push_log(f"[RECOVER] {nm} was interrupted (power cut / crash) - it is PAUSED at frame {fr}. Press LAUNCH RENDER to continue.", "warn")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
     push_log(f"Blender: {STATE['blender_exe']}" + (f"  ->  {resolve_exe(STATE['blender_exe'])}" if STATE['blender_exe'] == PATH_BLENDER else ""), "info")

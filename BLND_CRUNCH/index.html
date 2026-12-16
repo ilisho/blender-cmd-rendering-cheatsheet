@@ -313,6 +313,7 @@
   .job-grid input[type="number"] { width: 58px; }
   .job-grid .out-inp { width: 240px; }
   .job-grid .name-inp { width: 150px; }
+  .job-grid .thr-inp { width: 62px; }
   .job-grid .out-preview { font-size: 0.85em; opacity: 0.7; align-self: center; word-break: break-all; }
   .job-grid .scene-inp { width: 110px; }
   .job-grid .extra-inp { width: 120px; }
@@ -588,6 +589,7 @@
       </div>
       <div class="telemetry-bar">
         <button class="btn btn-orange" id="btnStart" onclick="startRender()">▶ LAUNCH RENDER</button>
+        <button class="btn" id="btnPause" onclick="pauseRender()" disabled title="Stop after saving the position; LAUNCH continues from the next frame (also after closing the app or a power cut)">❚❚ PAUSE</button>
         <button class="btn btn-red" id="btnAbort" onclick="abortRender()" disabled>■ ABORT</button>
         <div class="prog-wrap">
           <div class="prog-track">
@@ -1136,13 +1138,16 @@ function renderState(st) {
     cdBar.style.display = 'none';
   }
 
-  const isRunning = st.status === 'running' || st.status === 'aborting' || st.status === 'countdown';
+  const isRunning = st.status === 'running' || st.status === 'aborting' || st.status === 'countdown' || st.status === 'pausing';
   document.getElementById('btnStart').disabled = isRunning;
   document.getElementById('btnAbort').disabled = !isRunning;
+  document.getElementById('btnPause').disabled = st.status !== 'running';
+  const anyPaused = (st.queue || []).some(j => j.status === 'paused' && j.enabled);
+  document.getElementById('btnStart').textContent = anyPaused && !isRunning ? '▶ RESUME RENDER' : '▶ LAUNCH RENDER';
 
   const led = document.getElementById('globalLed');
   led.className = 'badge ' + (isRunning ? 'b-running' : 'b-ready');
-  led.textContent = st.status === 'countdown' ? 'COUNTDOWN' : isRunning ? 'CRUNCHING' : 'STANDBY';
+  led.textContent = st.status === 'countdown' ? 'COUNTDOWN' : st.status === 'pausing' ? 'PAUSING...' : isRunning ? 'CRUNCHING' : 'STANDBY';
 
   // remember when this snapshot arrived, so ELAPSED/ETA can tick smoothly between updates
   progAnchor = { at: performance.now(), running: st.status === 'running' };
@@ -1173,7 +1178,7 @@ function renderState(st) {
   const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 
   list.innerHTML = st.queue.map((j, idx) => {
-    const bClass = j.status === 'running' ? 'b-running' : j.status === 'done' ? 'b-done' : j.status === 'error' ? 'b-error' : j.status === 'probing' ? 'b-probing' : 'b-ready';
+    const bClass = j.status === 'running' ? 'b-running' : j.status === 'done' ? 'b-done' : j.status === 'error' ? 'b-error' : (j.status === 'probing' || j.status === 'paused') ? 'b-probing' : 'b-ready';
     const mode = j.render_mode || 'scene';
     const isSingle = mode === 'single';
     const isScene = mode === 'scene';
@@ -1198,7 +1203,7 @@ function renderState(st) {
         <div class="job-top">
           <div class="job-title-wrap">
             <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="updJob('${j.id}', {enabled: this.checked})" title="Include in queue" />
-            <span class="badge ${bClass}">${j.status}</span>
+            <span class="badge ${bClass}" title="${j.status === 'paused' ? 'Paused - LAUNCH / RESUME continues from this frame. RESET starts over.' : ''}">${j.status === 'paused' ? `PAUSED @ ${j.resume_at ?? '?'}` : j.status}</span>
             <span class="job-name">${esc(j.name)}</span>
             <span class="job-path" title="${esc(j.blend_path)}">${esc(j.blend_path)}</span>
             <span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>
@@ -1208,7 +1213,7 @@ function renderState(st) {
             <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Re-read scenes / frames / samples from the .blend">PROBE</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy CMD command">CMD</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy PowerShell command">PS</button>
-            ${j.status === 'done' || j.status === 'error' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})">RESET</button>` : ''}
+            ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})">RESET</button>` : ''}
             <button class="btn btn-sm" onclick="reorderJob('${j.id}', -1)" ${idx === 0 ? 'disabled' : ''}>▲</button>
             <button class="btn btn-sm" onclick="reorderJob('${j.id}', 1)" ${idx === st.queue.length - 1 ? 'disabled' : ''}>▼</button>
             <button class="btn btn-red btn-sm" onclick="removeJob('${j.id}')">✕</button>
@@ -1229,6 +1234,7 @@ function renderState(st) {
             <span class="field-lbl">SAMPLES:</span>
             <input type="number" min="0" value="${j.samples || 0}" placeholder="${j.scene_samples || 0}" title="0 = use scene value (${j.scene_samples || '?'})" onchange="updJob('${j.id}', {samples: Math.max(0, +this.value)})" />
           </div>
+          ${renderFlags(j)}
           <div class="field-grp">
             <span class="field-lbl">ENGINE:</span>
             <select onchange="updJob('${j.id}', {engine: this.value})">
@@ -1292,6 +1298,23 @@ async function browseBlends() {
     await api('/api/queue/add', { paths: r.result });
   }
 }
+// Persistent Data / Noise Threshold / Denoise: FROM .BLEND (shows what the file has) / ON / OFF
+function renderFlags(j) {
+  const f = j.blend_flags || {};
+  const bv = v => v === true ? 'ON' : v === false ? 'OFF' : '?';
+  const tri = (key, lbl, cur, title) => `<div class="field-grp" title="${title}"><span class="field-lbl">${lbl}</span>
+      <select onchange="updJob('${j.id}', {${key}: this.value})">
+        <option value="" ${!j[key] ? 'selected' : ''}>BLEND (${cur})</option>
+        <option value="on" ${j[key] === 'on' ? 'selected' : ''}>ON</option>
+        <option value="off" ${j[key] === 'off' ? 'selected' : ''}>OFF</option>
+      </select></div>`;
+  const thr = f.adaptive_thr != null ? (+f.adaptive_thr).toFixed(4).replace(/0+$/, '').replace(/\.$/, '') : 'blend';
+  return tri('persistent', 'PERSISTENT:', bv(f.persistent), 'Render > Performance > Final Render > Persistent Data') +
+    tri('adaptive', 'NOISE THR:', bv(f.adaptive), 'Cycles Render > Sampling > Render > Noise Threshold (adaptive sampling)') +
+    `<input type="text" class="thr-inp" value="${j.adaptive_thr || ''}" placeholder="${thr}" title="Noise Threshold value, empty = from .blend" onchange="updJob('${j.id}', {adaptive_thr: this.value.trim()})" />` +
+    tri('denoise', 'DENOISE:', bv(f.denoise), 'Cycles Render > Sampling > Render > Denoise');
+}
+
 // Extra options for the output format that will actually be written (FMT override or the .blend's own).
 function fmtExtra(j) {
   const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
@@ -1448,6 +1471,10 @@ async function resetToSceneDefault(id) {
       fmt_depth: '',
       fmt_codec: '',
       py_code: '',
+      persistent: '',
+      adaptive: '',
+      adaptive_thr: '',
+      denoise: '',
       extra_args: '',
     }
   });
@@ -1467,6 +1494,7 @@ async function saveSettings() {
   });
 }
 async function startRender() { playBeep(1040, 0.07); await api('/api/render/start', {}); }
+async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause', {}); showToast('PAUSING - position saved'); }
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
 async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
