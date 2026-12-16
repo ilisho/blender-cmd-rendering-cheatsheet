@@ -185,19 +185,28 @@ CANCEL_POST_FLAG = False
 RECOVERED = []   # jobs found interrupted (power cut / crash) at startup
 
 
+SAVE_LOCK = threading.Lock()
+
+
 def save_config():
     try:
-        data = {
-            "blender_exe": STATE["blender_exe"],
-            "post_action": STATE["post_action"],
-            "post_delay": STATE["post_delay"],
-            "auto_retry": STATE["auto_retry"],
-            "factory_startup": STATE["factory_startup"],
-            "queue": STATE["queue"],
-            "known_dirs": STATE.get("known_dirs", [])[-40:],
-        }
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        with STATE_LOCK:
+            text = json.dumps({
+                "blender_exe": STATE["blender_exe"],
+                "post_action": STATE["post_action"],
+                "post_delay": STATE["post_delay"],
+                "auto_retry": STATE["auto_retry"],
+                "factory_startup": STATE["factory_startup"],
+                "queue": STATE["queue"],
+                "known_dirs": STATE.get("known_dirs", [])[-40:],
+            }, indent=2, ensure_ascii=False)
+        with SAVE_LOCK:
+            tmp = CONFIG_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, CONFIG_PATH)      # atomic: the old file stays intact until the new one is complete
     except Exception:
         pass
 
@@ -284,7 +293,7 @@ def raw_command(job):
     if (job.get("raw_shell") or "ps") == "cmd":
         # CMD runs one line: join several lines with &
         one = " & ".join(ln.strip() for ln in text.splitlines() if ln.strip())
-        return ["cmd", "/d", "/s", "/c", one]
+        return 'cmd /d /s /c "' + one + '"'    # a string on purpose: quotes inside must reach cmd.exe as typed
     return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", text]
 
 
@@ -329,6 +338,15 @@ def _preview(job, shell="cmd"):
         return f"(cannot build command: {e})"
 
 
+def _gen_cmd(j, shell):
+    """Command the normal settings would give (used by FILL FROM SETTINGS in RAW mode)."""
+    if j.get("render_mode") != "raw":
+        return _preview(j, shell)
+    if not j.get("blend_path"):
+        return ""
+    return _preview(dict(j, render_mode="scene"), shell)
+
+
 def push_state(force=True):
     # force=False is used for high-frequency updates (every Blender stdout line);
     # those are limited to ~6 per second so the browser is not flooded.
@@ -355,8 +373,7 @@ def state_snapshot(now=None):
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
             "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps"),
-                           gen_cmd=_preview(dict(j, render_mode="scene") if j.get("render_mode") == "raw" else j),
-                           gen_cmd_ps=_preview(dict(j, render_mode="scene") if j.get("render_mode") == "raw" else j, "ps"))
+                           gen_cmd=_gen_cmd(j, "cmd"), gen_cmd_ps=_gen_cmd(j, "ps"))
                       for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
@@ -461,13 +478,18 @@ def _probe_blend(job_id):
             return
         blender_exe = resolve_exe(STATE["blender_exe"])
         blend_path = job["blend_path"]
-        job["status"] = "probing"
+        if not blend_path:
+            return                                   # RAW job without a .blend
+        prev_status = job.get("status")
+        if prev_status not in ("running", "paused"):   # never knock a running / paused job out of its state
+            job["status"] = "probing"
     push_state()
     push_log(f"[PROBE] Inspecting {os.path.basename(blend_path)} ...", "sys")
 
     if not os.path.exists(blender_exe):
         with STATE_LOCK:
-            job["status"] = "ready"
+            if job["status"] == "probing":
+                job["status"] = prev_status if prev_status in ("done", "error") else "ready"
         push_log(f"[PROBE] Blender exe not found: {blender_exe}", "err")
         push_state()
         return
@@ -519,11 +541,13 @@ def _probe_blend(job_id):
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
             if job:
                 if found:
-                    job["frame_start"] = int(found.get("frame_start", 1))
-                    job["frame_end"] = int(found.get("frame_end", 250))
-                    job["frame_step"] = max(1, int(found.get("frame_step", 1)))
-                    job["single_frame"] = int(found.get("frame_current", job["frame_start"]))
                     first = not job.get("probed")
+                    if first or (job.get("render_mode") or "scene") == "scene":
+                        # a CUSTOM RANGE / 1 FRAME you typed is not overwritten by reading the file again
+                        job["frame_start"] = int(found.get("frame_start", 1))
+                        job["frame_end"] = int(found.get("frame_end", 250))
+                        job["frame_step"] = max(1, int(found.get("frame_step", 1)))
+                        job["single_frame"] = int(found.get("frame_current", job["frame_start"]))
                     job["blend_out_dir"], job["blend_out_name"] = split_out(found.get("output_path", ""))
                     job["blend_scene"] = found.get("scene_name", "")
                     if first or not (job.get("out_dir") or job.get("out_name")):
@@ -551,14 +575,14 @@ def _probe_blend(job_id):
                     err_tail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip().splitlines()[-2:]
                     push_log(f"[PROBE WARN] Could not parse metadata for {os.path.basename(blend_path)}: {' | '.join(err_tail)}", "warn")
                 if job["status"] == "probing":
-                    job["status"] = "ready"
+                    job["status"] = prev_status if prev_status in ("done", "error") else "ready"
         save_config()
         push_state()
     except Exception as e:
         with STATE_LOCK:
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
             if job and job["status"] == "probing":
-                job["status"] = "ready"
+                job["status"] = prev_status if prev_status in ("done", "error") else "ready"
         push_log(f"[PROBE ERR] {e}", "err")
         push_state()
 
@@ -1058,18 +1082,29 @@ def _build_command(blender_exe, job, factory_startup=False, start_override=None)
 
 
 def fmt_cmd(cmd, shell="cmd"):
+    ps = shell == "ps"
+    special = ' ;&(<>|^="' + ("'`$,{}@" if ps else "")
+
     def q(c):
-        if any(ch in c for ch in ' ;&(<>|^='):
-            # a trailing backslash before the closing quote would escape it in CMD/PS
-            return f'"{c}\\"' if c.endswith("\\") else f'"{c}"'
+        if c == "" or any(ch in c for ch in special) or (ps and c == "--"):
+            t = c
+            if ps:
+                t = t.replace("`", "``").replace("$", "`$").replace('"', '\\`"')
+            else:
+                t = t.replace('"', '\\"')
+            if t.endswith("\\"):
+                t += "\\"       # a trailing backslash would escape the closing quote
+            return f'"{t}"'
         return c
     parts = [q(c) for c in cmd]
-    if shell == "ps":
+    if ps:
         return "& " + " ".join(parts)
     return " ".join(parts)
 
 
 FRA_RE = re.compile(r"Fra:\s*(-?\d+)")
+REND_FRAME_RE = re.compile(r"Rendering frame\s+(-?\d+)")     # Blender 5.x prints this for every engine (Workbench has no "Fra:" lines)
+FILE_FRAME_RE = re.compile(r"(\d+)(?:\.\w+)?\W*$")           # frame number at the end of a saved file name
 SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
 SKIP_RE = re.compile(r"skipping existing frame", re.I)
 APPEND_RE = re.compile(r"Append frame\s+(-?\d+)")          # FFMPEG video output
@@ -1182,6 +1217,8 @@ def render_worker():
             continue
         with STATE_LOCK:
             resume_at = job.get("resume_at") if job.get("status") == "paused" else None
+            if resume_at is None:
+                job.pop("resume_at", None)      # fresh start: forget a position left by an older run
             job["status"] = "running"
             STATE["active_job_id"] = job_id
             blender_exe = resolve_exe(STATE["blender_exe"])
@@ -1244,7 +1281,7 @@ def render_worker():
             cmd = raw_command(job) if is_raw else build_command(blender_exe, job, factory_startup=factory_startup,
                                 start_override=None if is_single else resume_from)
             push_log(f"[JOB {job_index}/{job_count} {job['name']}] Attempt {attempts}/{max_attempts}", "sys")
-            push_log("$ " + fmt_cmd(cmd, "cmd"), "cmd")
+            push_log("$ " + (cmd if isinstance(cmd, str) else fmt_cmd(cmd, "cmd")), "cmd")
 
             try:
                 proc = subprocess.Popen(
@@ -1290,7 +1327,7 @@ def render_worker():
                         push_state()
                     continue
 
-                m_fra = FRA_RE.search(line)
+                m_fra = FRA_RE.search(line) or REND_FRAME_RE.search(line)
                 m_smp = SAMPLE_RE.search(line) if m_fra else None
                 is_sample_spam = bool(m_smp) or ("Fra:" in line and "Remaining:" in line)
 
@@ -1323,10 +1360,10 @@ def render_worker():
                     if SKIP_RE.search(line):
                         # Frame already on disk -> counts as done, but not in the average
                         fr = cur_frame
-                        m_num = re.findall(r"(\d+)\D*$", line)
+                        m_num = FILE_FRAME_RE.findall(line)   # frame number before the extension (.jp2 / .mp4 safe)
                         if m_num:
                             try:
-                                fr = int(m_num[-1])
+                                fr = int(m_num[0])
                             except ValueError:
                                 pass
                         if fr is None:
@@ -1342,6 +1379,9 @@ def render_worker():
                     m_app = APPEND_RE.search(line)
                     if m_sav or m_app:
                         fr = int(m_app.group(1)) if m_app else cur_frame
+                        if fr is None and m_sav:          # no frame line seen: take the number from the file name
+                            m_ff = FILE_FRAME_RE.search(m_sav.group(1))
+                            fr = int(m_ff.group(1)) if m_ff else None
                         if fr not in done_set:
                             done_set.add(fr)
                             if frame_t0 is not None:
@@ -1539,7 +1579,7 @@ def restart_self(port):
 
 def apply_update(port):
     with STATE_LOCK:
-        if STATE["status"] in ("running", "countdown", "aborting"):
+        if STATE["status"] in ("running", "countdown", "aborting", "pausing"):
             STATE["update"]["error"] = "A render is running - update after it finishes."
             busy = True
         else:
@@ -1848,6 +1888,7 @@ class Handler(BaseHTTPRequestHandler):
                 if STATE["status"] in ("running", "countdown", "aborting", "pausing"):
                     self._send_json({"ok": False, "msg": "Already running"})
                     return
+                STATE["status"] = "running"     # claimed here, under the lock
             threading.Thread(target=render_worker, daemon=True).start()
             self._send_json({"ok": True})
             return

@@ -1,6 +1,11 @@
-BLND//CRUNCH v0.8.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.8.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.8.1: review fixes - config.json is written atomically (a power cut mid-save can no longer wipe the
+        queue); RAW + CMD keeps quotes / paths with spaces; READ FILE no longer un-pauses a paused job or
+        resets a custom frame range; no double start; names / paths read from a .blend can no longer
+        inject code into the app window; copied PowerShell commands quote "--" and escape $; stage
+        overlap warning.
 v0.8.0: STAGES - split a job into frame ranges, each with its own collections ON / OFF (READ FILE
         lists the collections); all stages render in one Blender start; PAUSE / power-cut resume work
         across stages. SCRIPT (-P) + ARGS field for your own .py scripts.

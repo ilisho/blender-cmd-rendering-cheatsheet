@@ -1083,6 +1083,9 @@ function showToast(msg) {
   el._t = setTimeout(() => el.style.display = 'none', 2000);
 }
 
+// Any text -> a JS string literal that is safe inside an HTML attribute. Names and paths come from
+// .blend files, so they must never be able to break out of the handler they are written into.
+const jsArg = v => JSON.stringify(String(v ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const CRUNCH_TOKEN = '__CRUNCH_TOKEN__';   // filled in by server.py when the page is served
 async function api(url, body = null) {
   const opts = body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Crunch-Token': CRUNCH_TOKEN }, body: JSON.stringify(body) } : {};
@@ -1238,7 +1241,7 @@ function renderState(st) {
           <div style="display:flex;gap:4px;">
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm ${locked ? 'btn-red' : ''}" onclick="updJob('${j.id}', {lock: ${!locked}})" title="${locked ? 'LOCKED: renders 100% as saved in the .blend, every field is ignored (your values are kept). Click to unlock and edit.' : 'Lock this job to the .blend: render exactly as saved in the file, ignore every field below. Your values are kept for when you unlock.'}">${locked ? '&#128274; LOCKED TO .BLEND' : '&#128275; LOCK TO .BLEND'}</button>`}
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" ${locked ? 'disabled' : ''} title="Throw away your changes on this job and refill every field with the .blend's own values">RESET TO FILE</button>`}
-            <button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>
+            ${j.render_mode === 'raw' && !j.blend_path ? '' : `<button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>`}
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>
             ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})" title="Render this job again from the start (forgets the paused position)">RESET</button>` : ''}
@@ -1267,7 +1270,7 @@ function renderState(st) {
           <div class="field-grp">
             <span class="field-lbl" title="Render engine (-E). SCENE = as saved in the .blend">ENGINE:</span>
             <select onchange="updJob('${j.id}', {engine: this.value})">
-              <option value="SCENE" ${j.engine==='SCENE'?'selected':''}>BLEND${j.scene_engine ? ' (' + j.scene_engine.replace('BLENDER_', '') + ')' : ''}</option>
+              <option value="SCENE" ${j.engine==='SCENE'?'selected':''}>BLEND${j.scene_engine ? ' (' + esc(j.scene_engine.replace('BLENDER_', '')) + ')' : ''}</option>
               <option value="CYCLES" ${j.engine==='CYCLES'?'selected':''}>CYCLES</option>
               <option value="BLENDER_EEVEE" ${j.engine==='BLENDER_EEVEE'?'selected':''}>EEVEE</option>
               <option value="BLENDER_WORKBENCH" ${j.engine==='BLENDER_WORKBENCH'?'selected':''}>WORKBENCH</option>
@@ -1276,7 +1279,7 @@ function renderState(st) {
           <div class="field-grp">
             <span class="field-lbl" title="Output file format (-F). SCENE = as saved in the .blend. Its extra options appear next to it">FMT (-F):</span>
             <select onchange="updJob('${j.id}', {format_override: this.value})">
-              <option value="SCENE" ${(j.format_override||'SCENE')==='SCENE'?'selected':''}>BLEND${j.format && j.res && j.res !== '?' ? ' (' + j.format + ')' : ''}</option>
+              <option value="SCENE" ${(j.format_override||'SCENE')==='SCENE'?'selected':''}>BLEND${j.format && j.res && j.res !== '?' ? ' (' + esc(j.format) + ')' : ''}</option>
               <option value="PNG" ${j.format_override==='PNG'?'selected':''}>PNG</option>
               <option value="OPEN_EXR" ${j.format_override==='OPEN_EXR'?'selected':''}>EXR</option>
               <option value="OPEN_EXR_MULTILAYER" ${j.format_override==='OPEN_EXR_MULTILAYER'?'selected':''}>EXR MULTI</option>
@@ -1292,7 +1295,7 @@ function renderState(st) {
             <span class="field-lbl" title="Folder the frames are written to. Empty = output path saved in the .blend">OUT FOLDER:</span>
             <input type="text" class="out-inp" value="${esc(j.out_dir)}" placeholder="(from .blend)" title="Folder to render into" onchange="updJob('${j.id}', {out_dir: this.value})" />
             <button class="btn btn-sm" onclick="browseOut('${j.id}')" title="Pick folder">...</button>
-            <button class="btn btn-sm" onclick="openFolder('${esc(j.out_dir).replace(/\\/g, '\\\\')}')" title="Open folder">DIR</button>
+            <button class="btn btn-sm" onclick="openFolder(${jsArg(j.out_dir)})" title="Open folder">DIR</button>
           </div>
           <div class="field-grp">
             <span class="field-lbl" title="File name. &quot;_&quot; and the frame number are added automatically: misty -> misty_0001.png. Empty = 0001.png">NAME:</span>
@@ -1396,6 +1399,7 @@ function lockView(j) {
     out_dir: j.blend_out_dir || '', out_name: j.blend_out_name || '', output_path: '',
     alpha: false, skip_existing: f.overwrite === false, persistent: '', adaptive: '', adaptive_thr: '', denoise: '',
     fmt_quality: 0, fmt_compression: '', fmt_depth: '', fmt_codec: '', fmt_color: '', py_code: '', extra_args: '',
+    stages: [], script_path: '', script_args: '',
   });
 }
 
@@ -1426,10 +1430,10 @@ function stagesBox(j) {
     const n = Math.max(0, (+x.end) - (+x.start) + 1);
     const chips = [...(x.on || []).map(c => [c, true]), ...(x.off || []).map(c => [c, false])].map(([c, on]) =>
       (colls.length && !colls.some(q => q.n === c))
-      ? `<span class="coll-chip missing" title="Not in this .blend (typo or old name) - ignored when rendering. Click x to remove."><b>? ${e(c)}</b><i onclick="stageRemoveColl('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')">&times;</i></span>`
+      ? `<span class="coll-chip missing" title="Not in this .blend (typo or old name) - ignored when rendering. Click x to remove."><b>? ${e(c)}</b><i onclick="stageRemoveColl('${j.id}', ${i}, ${jsArg(c)})">&times;</i></span>`
       : `<span class="coll-chip ${on ? 'on' : 'off'}" title="${on ? 'GREEN = this collection RENDERS in this stage' : 'RED = this collection is HIDDEN from render in this stage'}. Click the name to switch.">
-         <b onclick="stageToggle('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')">${on ? '&#10004;' : '&#10008;'} ${e(c)}</b>
-         <i onclick="stageRemoveColl('${j.id}', ${i}, '${e(c).replace(/'/g, "\\'")}')" title="Remove from this stage (back to the .blend's state)">&times;</i></span>`).join('');
+         <b onclick="stageToggle('${j.id}', ${i}, ${jsArg(c)})">${on ? '&#10004;' : '&#10008;'} ${e(c)}</b>
+         <i onclick="stageRemoveColl('${j.id}', ${i}, ${jsArg(c)})" title="Remove from this stage (back to the .blend's state)">&times;</i></span>`).join('');
     const picker = `<input type="text" class="coll-pick" list="colls-${j.id}" placeholder="${colls.length ? '+ collection: type to search...' : '+ collection name, Enter (READ FILE = list)'}"
         title="Type to search the collections of the .blend, pick one (or press Enter). It is added with the opposite of its state in the .blend"
         oninput="collPicked(event, this, '${j.id}', ${i})"
@@ -1448,8 +1452,14 @@ function stagesBox(j) {
         <span class="fmt-box-title">STAGES</span>
         <span class="out-preview">${st.length ? 'frames + collections per stage - collections not listed stay as in the .blend' : 'optional: split the render into frame ranges, each with its own collections ON / OFF'}</span>
         ${colls.length ? '' : `<span class="out-preview">(press READ FILE to get the collection list)</span>`}
+        ${stagesOverlap(st) ? `<span class="out-preview" style="color:var(--red);opacity:1;">&#9888; stages share frames - the same frame numbers would be written twice (same file names)</span>` : ''}
         <button class="btn btn-sm" onclick="stageAdd('${j.id}')">+ STAGE</button>
       </div>${rows}<datalist id="colls-${j.id}">${opts}</datalist></div>`;
+}
+function stagesOverlap(st) {
+  const a = (st || []).map(x => [+x.start, +x.end]).filter(x => x[1] >= x[0]).sort((p, q) => p[0] - q[0]);
+  for (let k = 1; k < a.length; k++) if (a[k][0] <= a[k - 1][1]) return true;
+  return false;
 }
 function _stages(id) {
   const j = (appState.queue || []).find(q => q.id === id) || {};
@@ -1558,7 +1568,7 @@ function fmtExtra(j) {
   const sp = SPEC[eff];
   if (!sp) return '';
   const LOSSY = { DWAA: 'DWAA (lossy)', DWAB: 'DWAB (lossy)', B44: 'B44 (lossy)', B44A: 'B44A (lossy)', PXR24: 'PXR24 (lossy)', HTJ2K: 'HTJ2K' };
-  const blendLbl = v => v !== undefined && v !== null && v !== '' ? `BLEND (${LOSSY[v] || (eff.startsWith('OPEN_EXR') && v === '32' ? 'FULL' : eff.startsWith('OPEN_EXR') && v === '16' ? 'HALF' : v)})` : 'BLEND';
+  const blendLbl = v => v !== undefined && v !== null && v !== '' ? `BLEND (${LOSSY[v] || (eff.startsWith('OPEN_EXR') && v === '32' ? 'FULL' : eff.startsWith('OPEN_EXR') && v === '16' ? 'HALF' : e(v))})` : 'BLEND';
   const sel = (key, opts, bval, title, disabled) =>
     `<select title="${title}" ${disabled ? 'disabled' : ''} onchange="updJob('${j.id}', {${key}: this.value})">` +
     `<option value="" ${!j[key] ? 'selected' : ''}>${blendLbl(bval)}</option>` +
@@ -1739,7 +1749,7 @@ async function saveSettings() {
   });
 }
 async function startRender() { playBeep(1040, 0.07); await api('/api/render/start', {}); }
-async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause', {}); showToast('PAUSING - position saved'); }
+async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause', {}); showToast('PAUSING...'); }
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
 async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
