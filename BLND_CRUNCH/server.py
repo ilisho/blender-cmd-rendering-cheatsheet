@@ -1379,7 +1379,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 while True:
                     try:
-                        msg = q.get(timeout=15)
+                        msg = q.get(timeout=5)   # short ping: a closed window is noticed quickly
                         self.wfile.write(msg.encode("utf-8"))
                         self.wfile.flush()
                     except queue.Empty:
@@ -1597,6 +1597,42 @@ class CrunchServer(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        # Closing the app window drops its connection - harmless, don't print a traceback for it.
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
+AUTO_EXIT_AFTER = 20      # seconds with the app window closed (and nothing running) before the server quits
+START_GRACE = 60          # never quit during the first minute (window opening, restart after update)
+
+
+def auto_exit_watch():
+    """Quit the server when the app window has been closed and NOTHING is going on.
+    It never quits while a render, a post-render countdown, a PROBE or an update is running."""
+    started = time.time()
+    closed_since = None
+    while True:
+        time.sleep(2)
+        with STATE_LOCK:
+            busy = (STATE["status"] != "idle"
+                    or ACTIVE_PROC is not None
+                    or any(j.get("status") in ("running", "probing") for j in STATE["queue"])
+                    or bool(STATE.get("update", {}).get("busy")))
+        window_open = len(SSE_CLIENTS) > 0
+        dropzone_open = DROPZONE_PROC is not None and DROPZONE_PROC.poll() is None
+        if busy or window_open or dropzone_open or time.time() - started < START_GRACE:
+            closed_since = None
+            continue
+        if closed_since is None:
+            closed_since = time.time()
+        elif time.time() - closed_since >= AUTO_EXIT_AFTER:
+            print("App window closed and nothing is running - BLND//CRUNCH server stops.")
+            save_config()
+            os._exit(0)
+
 
 def instance_alive(port):
     try:
@@ -1707,6 +1743,7 @@ def main():
     threading.Thread(target=ticker, daemon=True).start()
     threading.Thread(target=scan_blenders, daemon=True).start()
     threading.Timer(3.0, check_updates).start()
+    threading.Thread(target=auto_exit_watch, daemon=True).start()
     # The UI is opened only after the server is really listening
     # (the old .bat waited a fixed 1 second, so the window sometimes showed an error page).
     if not no_ui:

@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.5.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.5.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.5.1: the server console closes by itself ~30 s after the app window is closed - but only when
+        nothing is rendering / counting down / probing / updating; no more red "connection aborted" text.
 v0.5.0: self-update - the app checks GitHub on start (and via the button at the top); when a new
         version is out the button turns into "NEW vX READY -> UPDATE": one click updates and restarts.
 v0.4.0: live command preview under every job; per-format options (JPEG/WEBP quality, PNG depth +
@@ -22,7 +24,8 @@ START:
    (a running render keeps going).
 3. Nothing to install: it finds the Python bundled with Blender
    (official installer or Steam on drives C..H), or a system Python 3.
-   The server runs in a minimized console window - closing it stops the app.
+   The server runs in a minimized console window - closing it stops the app. When you close the app
+   window and nothing is rendering, the server stops by itself after ~30 s (a running render keeps going).
 
 DRAG & DROP:
 - Drag .blend files anywhere into the app window. The browser can't see full
