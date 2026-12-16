@@ -8,7 +8,9 @@ Pull first, so you start from the current version:
     git pull
 
 ## After you changed and tested it
-1. Bump the version line at the top of `README.txt` (e.g. v0.2.0 -> v0.2.1) and add one line about what changed.
+1. Bump the version: change the number in `VERSION` (e.g. 0.5.0 -> 0.5.1), and in `README.txt` update the
+   first line and add a `v0.5.1: ...` line about what changed (the update button shows that line).
+   The app compares `VERSION` with GitHub to offer the update, so without this step nobody gets it.
 2. Commit and push:
 
        git add -A

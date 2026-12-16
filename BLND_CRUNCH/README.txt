@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.4.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.5.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.5.0: self-update - the app checks GitHub on start (and via the button at the top); when a new
+        version is out the button turns into "NEW vX READY -> UPDATE": one click updates and restarts.
 v0.4.0: live command preview under every job; per-format options (JPEG/WEBP quality, PNG depth +
         compression, TIFF depth + codec, EXR half/full + codec); EXTRA PYTHON box per job.
 v0.3.0: BLENDER picker - list of every Blender found on this PC (official installs, Steam,
@@ -31,6 +33,8 @@ DRAG & DROP:
 - Files and folders can also be dropped onto BLND_CRUNCH.bat.
 
 FEATURES:
+- UPDATES: button at the top. Git copies update with git pull (refused if this copy has unpushed
+  changes), ZIP copies download the new files from GitHub. config.json is always kept.
 - BLENDER: pick from the list of found installs (with versions) or "blender (PATH)" to use
   whatever `blender` means in your CMD. The field next to it still takes any blender.exe path.
 - MODE: SCENE DEFAULT (-a, frame range as saved in the .blend), CUSTOM RANGE (-s/-e/-j) or 1 FRAME (-f).

@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+import zipfile
 import base64
 import ntpath
 import secrets
@@ -29,6 +30,38 @@ def token_file(port):
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 INDEX_PATH = os.path.join(APP_DIR, "index.html")
+
+# ---- version / self-update ----
+GITHUB_REPO = "ilisho/blender-cmd-rendering-cheatsheet"
+RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/BLND_CRUNCH/"
+ZIP_URL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.zip"
+REPO_ROOT = os.path.dirname(APP_DIR)
+
+
+def read_local_version():
+    try:
+        with open(os.path.join(APP_DIR, "VERSION"), "r", encoding="utf-8") as f:
+            return f.read().strip() or "0.0.0"
+    except OSError:
+        return "0.0.0"
+
+
+APP_VERSION = read_local_version()
+
+
+def vtuple(v):
+    out = []
+    for part in str(v).strip().lstrip("v").split("."):
+        num = "".join(ch for ch in part if ch.isdigit())
+        out.append(int(num) if num else 0)
+    return tuple(out + [0] * (3 - len(out)))
+
+
+def install_mode():
+    """'git' = this copy is a git clone (Illja / Max), 'zip' = downloaded as an archive."""
+    if os.path.isdir(os.path.join(REPO_ROOT, ".git")) and shutil.which("git"):
+        return "git"
+    return "zip"
 
 
 def detect_default_blender():
@@ -115,6 +148,8 @@ STATE_LOCK = threading.RLock()
 SSE_CLIENTS = []
 
 STATE = {
+    "update": {"local": APP_VERSION, "remote": "", "available": False, "notes": "",
+               "busy": "", "error": "", "mode": ""},
     "blender_exe": DEFAULT_BLENDER,
     "blenders": [],         # filled by scan_blenders() for the picker
     "post_action": "none",  # none | sleep | shutdown
@@ -263,6 +298,7 @@ def push_state(force=True):
             "countdown_sec": STATE["countdown_sec"],
             "queue": [dict(j, cmd_preview=_preview(j)) for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
+            "update": STATE.get("update", {}),
             "progress": STATE["progress"],
             "server_time": now,
         }
@@ -1137,6 +1173,128 @@ def render_worker():
     push_state()
 
 
+def _http_get(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": "BLND_CRUNCH", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _set_update(**kw):
+    with STATE_LOCK:
+        STATE["update"].update(kw)
+    push_state()
+
+
+def check_updates():
+    _set_update(busy="checking", error="", mode=install_mode())
+    try:
+        remote = _http_get(RAW_BASE + "VERSION").decode("utf-8").strip()
+        notes = ""
+        try:
+            readme = _http_get(RAW_BASE + "README.txt").decode("utf-8", "replace").replace("\r\n", "\n")
+            lines = readme.split("\n")
+            for i, ln in enumerate(lines):
+                if ln.startswith(f"v{remote}:"):
+                    chunk = [ln[len(f"v{remote}:"):].strip()]
+                    for nxt in lines[i + 1:]:
+                        if nxt.startswith("        "):
+                            chunk.append(nxt.strip())
+                        else:
+                            break
+                    notes = " ".join(chunk)
+                    break
+        except Exception:
+            pass
+        avail = vtuple(remote) > vtuple(APP_VERSION)
+        _set_update(busy="", remote=remote, available=avail, notes=notes)
+        if avail:
+            push_log(f"[UPDATE] New version v{remote} is available (you have v{APP_VERSION}). Press UPDATE at the top.", "ok")
+    except Exception as e:
+        _set_update(busy="", error=f"Could not check GitHub: {e}")
+
+
+def _git(*args):
+    root = REPO_ROOT.replace("\\", "/")
+    return subprocess.run(["git", "-c", f"safe.directory={root}", "-C", REPO_ROOT, *args],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def restart_self(port):
+    """Start a fresh copy of the server (it waits for this one to quit), then exit."""
+    # A small launcher waits until this process is gone and then runs the (new) server.py,
+    # so the restart works no matter what the downloaded version looks like.
+    srv = os.path.join(APP_DIR, "server.py")
+    boot = ("import sys, time, runpy; time.sleep(2.0); "
+            f"sys.argv = [{srv!r}, '--port={int(port)}', '--no-ui', '--wait-port']; "
+            "runpy.run_path(sys.argv[0], run_name='__main__')")
+    cmd = [sys.executable, "-c", boot]
+    kw = {}
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 7   # SW_SHOWMINNOACTIVE: minimized console, like the .bat does
+        kw = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": si}
+    subprocess.Popen(cmd, cwd=APP_DIR, **kw)
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+
+
+def apply_update(port):
+    with STATE_LOCK:
+        if STATE["status"] in ("running", "countdown", "aborting"):
+            STATE["update"]["error"] = "A render is running - update after it finishes."
+            busy = True
+        else:
+            busy = False
+    if busy:
+        push_state()
+        return
+    mode = install_mode()
+    _set_update(busy="updating", error="", mode=mode)
+    try:
+        if mode == "git":
+            st = _git("status", "--porcelain")
+            if st.returncode != 0:
+                raise RuntimeError((st.stderr or st.stdout).strip()[:300])
+            dirty = [ln for ln in st.stdout.splitlines() if ln.strip()]
+            if dirty:
+                raise RuntimeError("This copy has changes that were not pushed yet ("
+                                   + ", ".join(ln[3:] for ln in dirty[:4]) + "). Push them first, then update.")
+            pl = _git("pull", "--ff-only")
+            if pl.returncode != 0:
+                raise RuntimeError("git pull failed: " + (pl.stderr or pl.stdout).strip()[:300])
+            push_log("[UPDATE] git pull: " + (pl.stdout.strip().splitlines() or ["done"])[-1], "ok")
+        else:
+            data = _http_get(ZIP_URL, timeout=60)
+            tmp = os.path.join(tempfile.gettempdir(), "blnd_crunch_update.zip")
+            with open(tmp, "wb") as f:
+                f.write(data)
+            n = 0
+            with zipfile.ZipFile(tmp) as z:
+                for info in z.infolist():
+                    parts = info.filename.split("/")
+                    # <repo>-main/BLND_CRUNCH/<file>
+                    if len(parts) < 3 or parts[1] != "BLND_CRUNCH" or info.is_dir():
+                        continue
+                    rel = "/".join(parts[2:])
+                    if not rel or rel == "config.json" or ".." in parts:
+                        continue
+                    dest = os.path.join(APP_DIR, *rel.split("/"))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with z.open(info) as src, open(dest, "wb") as out:
+                        out.write(src.read())
+                    n += 1
+            if n == 0:
+                raise RuntimeError("Downloaded archive had no BLND_CRUNCH files.")
+            push_log(f"[UPDATE] {n} file(s) updated from GitHub.", "ok")
+        _set_update(busy="restarting")
+        push_log("[UPDATE] Restarting BLND//CRUNCH...", "sys")
+        restart_self(port)
+    except Exception as e:
+        _set_update(busy="", error=str(e))
+        push_log(f"[UPDATE] {e}", "err")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
@@ -1187,7 +1345,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/" or parsed.path == "/index.html":
             with open(INDEX_PATH, "rb") as f:
-                data = f.read().replace(b"__CRUNCH_TOKEN__", API_TOKEN.encode("ascii"))
+                data = (f.read().replace(b"__CRUNCH_TOKEN__", API_TOKEN.encode("ascii"))
+                        .replace(b"__APP_VERSION__", APP_VERSION.encode("ascii", "replace")))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -1348,6 +1507,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/update/check":
+            threading.Thread(target=check_updates, daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/update/apply":
+            threading.Thread(target=apply_update, args=(self._port(),), daemon=True).start()
+            self._send_json({"ok": True})
+            return
+
         if parsed.path == "/api/blenders/rescan":
             threading.Thread(target=scan_blenders, daemon=True).start()
             self._send_json({"ok": True})
@@ -1469,8 +1638,11 @@ def main():
     port = 18765
     initial_blends = []
     no_ui = False
+    wait_port = False
     for arg in sys.argv[1:]:
-        if arg.startswith("--port="):
+        if arg == "--wait-port":
+            wait_port = True
+        elif arg.startswith("--port="):
             port = int(arg.split("=", 1)[1])
         elif arg == "--no-ui":
             no_ui = True
@@ -1484,6 +1656,12 @@ def main():
     # Single instance: if BLND//CRUNCH is already running, just hand the dropped
     # files over to it (the old .bat killed the running server - and with it the
     # progress tracking of a render that was still going).
+    if wait_port:   # restarted after an update: give the old copy time to quit
+        for _ in range(40):
+            if not instance_alive(port):
+                break
+            time.sleep(0.25)
+
     if instance_alive(port):
         if initial_blends:
             forward_to_instance(port, initial_blends)
@@ -1494,8 +1672,17 @@ def main():
 
     load_config()
 
+    server = None
+    if wait_port:   # after an update Windows can keep the port blocked for a while - keep trying
+        for _ in range(120):
+            try:
+                server = CrunchServer(("127.0.0.1", port), Handler)
+                break
+            except OSError:
+                time.sleep(1)
     try:
-        server = CrunchServer(("127.0.0.1", port), Handler)
+        if server is None:
+            server = CrunchServer(("127.0.0.1", port), Handler)
     except OSError as e:
         print(f"[FATAL] Port {port} is busy ({e}). Close the other program or use --port=XXXXX")
         input("Press Enter to exit...")
@@ -1511,7 +1698,7 @@ def main():
     if initial_blends:
         add_blend_files(initial_blends, auto_probe=True)
 
-    push_log("BLND//CRUNCH v0.4.0 :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
+    push_log(f"BLND//CRUNCH v{APP_VERSION} :: DEMOSCENE CLI RENDER ENGINE ONLINE", "sys")
     push_log("Inspired by ilisho/blender-cmd-rendering-cheatsheet", "info")
     push_log(f"Listening on http://127.0.0.1:{port}", "info")
     push_log(f"Blender: {STATE['blender_exe']}" + (f"  ->  {resolve_exe(STATE['blender_exe'])}" if STATE['blender_exe'] == PATH_BLENDER else ""), "info")
@@ -1519,6 +1706,7 @@ def main():
 
     threading.Thread(target=ticker, daemon=True).start()
     threading.Thread(target=scan_blenders, daemon=True).start()
+    threading.Timer(3.0, check_updates).start()
     # The UI is opened only after the server is really listening
     # (the old .bat waited a fixed 1 second, so the window sometimes showed an error page).
     if not no_ui:

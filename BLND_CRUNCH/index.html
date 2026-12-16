@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFOElEQVR4Xu1bT2hURxx+1toEo8FDzUoKpbJqD0oJ0sYFReJBhFqIghAxNPQg0oOK0DZUsYp4sMQIoqVIqSCGLQ0I2xwUggeDqKypSBA9aA2C6OKuPUTNaqwVxd+876Xzy/u9mfeyInbnu8zu7LyZ2fm+35+Z994UT0Cp03sh/fY2oqHLmxI273fexj9TSbzLOwPzi35trOQ4bxylzgIpmiuh6hUQ2MXrZr6pfiSRCoYezkp0nYSrGwv0E5TgFFBp5jnTx1dOCyUjnVVBZmnDv4kYnqwyoISqV8CEKJAUnPn+HU3UVfHPa1ROZFwNfb6kyrhKwHiTVYJTQFLGAc48GAXzQEdat/X0TDvbH34UPcPJKsEpIKkCbOM6bL8jrUY6Pmw3JBSTnqnPUFJEUiU4BcRVgIn5gLms6nq4XSWb+fJ0KndnnlkOqecP40pSvqNSSqh6BVhngibm4f3BuAkDfz3XmrTMn2q6RMsnoDRTlJDyBJcJ+jD6gEozD5gYT322UFME8gooDD7GpARTdKh6H2BUgIS4Nh8XPJPkiKsECU4BcZkBRg8uoo8mpkyQbB349uRT+thz94kab5N+QgQl7MmbRgqHU4C0bpL3h+0DEoOoh0L4dxNSv6gzxB7WEPUAVwT2Djw/kKKBU4CJCcn7SrafL6scvtW/UGIett3tqRMjEzjTXAnYZfJzBxOcAqQV4rZum+MHtumfBUro3rdT/XRuv9YEzPauUAcBbWfUkRBnXFKm5+8isXsEpDNHpwCJIawYlBDY7Ooa6RLCiYFRKjOGdqnF6tTYW5ylonioXZV+nMdeoa99NtW3Zu9Tie+ZuuhzBSi243R0O6eASDr/c16fK71HTbsNF/T0n9AYtUVqq1IC0LfvK6Ukn2koI1MX3WPcO05OAbYMmaIA4n/Gt2XOKGyc13OgXet23TdwSD6J7xJNd5yqXgHimaB0lzdgWvDCJoaTAsoIsOw7+pjvP6j5Cj4/ng/U1c6g9u5M0IfoA3CaCiVgZW3j/IwlG0LJHr34W2g9YLou8CXII/r17qBM+AjPU9ELzHNUvQ+wjgLtf/zjL154PsB3gaPlB9QemZstbK/r3bJe6zLfWKv5gtyImieiwNDD8Bk4BdgyIwF3eFrm6y3iMg/Eva7WZx6AErNrVM3PF6KfQ3AKMCkA0WBpg/6cH+7MHG1WPQRKuDykbHHVNioDb22J1u3HtJZFvz+UJiBKrWtR8d70DJFTgGlFAaxkeUzt97NrlJcFxgpjsRjvPXCE2rd987XWD6/nCiqes5sxolZdrT5PDqcAu/X0AuYlwBvz+Nx2+PfQS8A8GAdQ/+WqdVRlOoGC8jA+4r+U+TkFMFgrYOKKIjOMBhRhUgIARcCLe55+psefLOF5QFw4HxB3xTgQd2GrA0KHUMKuOx9Ri+u5H6mErYPxtpYFVF+sUXkE7htgd/fFAn3K495exX3PUpmAU0BSBWDl17IXOmCT47tHhQ8aP9SG+njt9/S9y8/YkDl6T0+FTmlw+jyqzw3ejpyyrfd3CvCRWAFY6dyIygw9/0mO7tU6QU2ffEoV9/8uaT+c/UHfz6d85os1n1O75XtV/nB2RTjhcZmWUPU+IPFbY9gTcNtufnyTFhs2O/v9Bk0B1zvrNTLAOLCl7wZ9LBTuUDn39gWtP+BuIdoXAFwp7q0xhsAH4D06vGEpvTnKmecMg3kAth/YvODlTehqvkdNOgfnUAnlYXwJQ1cu0U+3NqtDQffmKEPoG9Wv8H97e3zuT/X0X8uP9ePhqo8CLwEh/QbRCZX/jwAAAABJRU5ErkJggg==">
-<title>BLND//CRUNCH v0.4.0 :: CLI RENDER ENGINE</title>
+<title>BLND//CRUNCH v__APP_VERSION__ :: CLI RENDER ENGINE</title>
 <style>
   :root {
     --bg: #121215;
@@ -502,17 +502,18 @@
   <canvas id="demoCanvas"></canvas>
   <div class="header-overlay">
     <div>
-      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v0.4.0</span></div>
+      <div class="brand-title"><span class="o">BLND</span><span class="b">//</span>CRUNCH <span class="o">v__APP_VERSION__</span></div>
       <div class="brand-sub">CYCLES &amp; EEVEE CLI BATCH RENDERER :: BLENDER EDITION</div>
     </div>
     <div class="header-badges">
+      <button class="btn btn-sm" id="btnUpdate" onclick="updateClick()" title="Check GitHub for a new version">CHECK FOR UPDATES</button>
       <button class="btn btn-sm" id="btnMusic" onclick="toggleChiptune()">♪ CHIPTUNE: OFF</button>
       <span class="badge b-ready" id="globalLed">STANDBY</span>
     </div>
   </div>
   <div class="marquee-bar">
     <div class="marquee-track">
-      &gt;&gt;&gt; BLND//CRUNCH v0.4.0 :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
+      &gt;&gt;&gt; BLND//CRUNCH v__APP_VERSION__ :: GREETZ TO ILISHO (BLENDER CMD CHEATSHEET POWERED) :: PURE SCENE DEFAULT (-a) :: SINGLE FRAME (-f) &amp; CUSTOM RANGE :: SCENE SELECTOR (-S) :: SAMPLES OVERRIDE :: --factory-startup :: 60s SLEEP TIMER :: AUTO-RESUME ON CRASH :: SKIPPED FRAMES COUNTED :: REAL ETA &gt;&gt;&gt;
     </div>
   </div>
 </div>
@@ -1120,6 +1121,7 @@ function renderState(st) {
   const exeEl = document.getElementById('blenderExe');
   if (document.activeElement !== exeEl) exeEl.value = st.blender_exe || '';
   renderBlenderPick(st);
+  renderUpdate(st);
   document.getElementById('postAction').value = st.post_action || 'none';
   const delayEl = document.getElementById('postDelay');
   if (document.activeElement !== delayEl) delayEl.value = st.post_delay || 60;
@@ -1314,6 +1316,54 @@ function fmtExtra(j) {
            grp('CODEC:', sel('fmt_codec', codecs(['NONE', 'ZIP', 'ZIPS', 'PIZ', 'PXR24', 'RLE', 'B44', 'B44A', 'DWAA', 'DWAB']), 'EXR compression: ZIP/PIZ/RLE/ZIPS = lossless, PXR24/B44/DWAA/DWAB = lossy'));
   }
   return '';
+}
+
+// ---- self-update button ----
+let updRestartPoll = null;
+function renderUpdate(st) {
+  const b = document.getElementById('btnUpdate');
+  const u = st.update || {};
+  const running = ['running', 'countdown', 'aborting'].includes(st.status);
+  b.classList.remove('btn-blue', 'btn-red');
+  b.disabled = false;
+  if (u.busy === 'checking') { b.textContent = 'CHECKING...'; b.disabled = true; }
+  else if (u.busy === 'updating') { b.textContent = 'UPDATING...'; b.disabled = true; }
+  else if (u.busy === 'restarting') { b.textContent = 'RESTARTING...'; b.disabled = true; startRestartPoll(); }
+  else if (u.available) {
+    b.textContent = `NEW v${u.remote} READY → UPDATE`;
+    b.classList.add('btn-blue');
+    b.disabled = running;
+    b.title = (running ? 'Wait until the render finishes. ' : '') + (u.notes ? `What's new: ${u.notes}` : 'Click to update and restart');
+  } else if (u.error) {
+    b.textContent = 'UPDATE: ERROR (RETRY)';
+    b.classList.add('btn-red');
+    b.title = u.error;
+  } else if (u.remote) {
+    b.textContent = `v${u.local} ✓ UP TO DATE`;
+    b.title = 'Click to check again';
+  } else {
+    b.textContent = 'CHECK FOR UPDATES';
+  }
+}
+async function updateClick() {
+  const u = appState.update || {};
+  if (u.available) {
+    await api('/api/update/apply', {});
+    showToast(`UPDATING TO v${u.remote}...`);
+  } else {
+    await api('/api/update/check', {});
+  }
+}
+function startRestartPoll() {
+  if (updRestartPoll) return;
+  let wentDown = false, tries = 0;
+  updRestartPoll = setInterval(async () => {
+    tries++;
+    try {
+      const r = await fetch('/api/ping', { cache: 'no-store' });
+      if (r.ok && (wentDown || tries > 6)) { clearInterval(updRestartPoll); location.reload(); }
+    } catch (e) { wentDown = true; }
+  }, 1000);
 }
 
 let lastBlenderSig = null;
