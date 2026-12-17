@@ -1152,7 +1152,9 @@ function renderProgress() {
   document.getElementById('progFill').style.width = `${pct.toFixed(1)}%`;
   const left = p.frames_left ?? Math.max(0, (p.frames_total || 0) - (p.frames_done || 0));
   let txt;
-  if (isRunning) txt = `RENDERING FRA ${p.current_frame ?? '-'} // ${p.frames_done || 0}/${p.frames_total || 0} // ${left} LEFT // ${pct.toFixed(1)}%`;
+  const unk = isRunning && !p.frames_total;      // RAW job with the .blend's own range: total not known
+  if (unk) txt = `RENDERING FRA ${p.current_frame ?? '-'} // ${p.frames_done || 0} DONE // TOTAL UNKNOWN (RAW, range from the .blend)`;
+  else if (isRunning) txt = `RENDERING FRA ${p.current_frame ?? '-'} // ${p.frames_done || 0}/${p.frames_total || 0} // ${left} LEFT // ${pct.toFixed(1)}%`;
   else if (st.status === 'aborting') txt = 'ABORTING...';
   else if (st.status === 'countdown') txt = `COMPLETED // ${(st.post_action || '').toUpperCase()} IN ${st.countdown_sec}s`;
   else if (pct >= 100) txt = `COMPLETED // ${p.frames_total || 0} FRAMES // 100%`;
@@ -1161,14 +1163,14 @@ function renderProgress() {
   document.getElementById('progText').innerHTML = `<span>${txt}</span>`;
 
   document.getElementById('stJob').textContent = p.job_count ? `${p.job_index}/${p.job_count}` : '-';
-  document.getElementById('stFrame').textContent = p.frames_total ? `${p.current_frame} (${p.frame_start}..${p.frame_end})` : '--';
-  document.getElementById('stDone').textContent = `${p.frames_done || 0}/${p.frames_total || 0}`;
-  document.getElementById('stLeft').textContent = p.frames_total ? String(left) : '--';
+  document.getElementById('stFrame').textContent = p.frames_total ? `${p.current_frame} (${p.frame_start}..${p.frame_end})` : (unk ? String(p.current_frame ?? '--') : '--');
+  document.getElementById('stDone').textContent = unk ? `${p.frames_done || 0}/?` : `${p.frames_done || 0}/${p.frames_total || 0}`;
+  document.getElementById('stLeft').textContent = p.frames_total ? String(left) : (unk ? '?' : '--');
   document.getElementById('stSkip').textContent = String(p.frames_skipped || 0);
   document.getElementById('stAvg').textContent = p.avg_sec ? `${p.avg_sec.toFixed(1)}s/frame` : '--';
   document.getElementById('stElapsed').textContent = fmtTime((p.elapsed_sec || 0) + drift);
   const eta = p.eta_sec ? Math.max(0, p.eta_sec - drift) : 0;
-  document.getElementById('stEta').textContent = isRunning
+  document.getElementById('stEta').textContent = unk ? '?' : isRunning
     ? (p.avg_sec ? fmtTime(eta) : 'measuring...')
     : (pct >= 100 ? '00:00:00' : '--:--:--');
 }

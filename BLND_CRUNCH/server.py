@@ -305,7 +305,7 @@ def raw_frame_info(text):
     singles = re.findall(r"-f\s+(-?\d+)", text or "")
     if singles:
         return int(singles[0]), int(singles[-1]), len(singles)
-    return 1, 1, 1
+    return None, None, 0        # -a with the .blend's own range: the total is not known (0 = unknown)
 
 
 def job_cmd_text(job, shell="cmd", blender_exe=None, factory_startup=False):
@@ -1687,6 +1687,16 @@ def new_progress(f_start, f_end, total):
 
 def recalc_progress(p, done_set, render_times, job_start_ts):
     """Single place where all numbers shown in the UI are computed."""
+    if not p["frames_total"]:            # RAW with the .blend's own range: count frames, no total / % / ETA
+        p["frames_done"] = len(done_set)
+        p["frames_left"] = None
+        p["frames_rendered"] = len(render_times)
+        p["elapsed_sec"] = time.time() - job_start_ts
+        if render_times:
+            recent = render_times[-12:]
+            p["avg_sec"] = sum(recent) / len(recent)
+        p["percent"], p["eta_sec"] = 0.0, 0.0
+        return
     total = max(1, p["frames_total"])
     done = min(total, len(done_set))
     p["frames_done"] = done
@@ -2005,7 +2015,10 @@ def render_worker():
             elif success:
                 job["status"] = "done"
                 job.pop("resume_at", None)
-                p["frames_done"] = p["frames_total"]
+                if p["frames_total"]:
+                    p["frames_done"] = p["frames_total"]
+                else:
+                    p["frames_total"] = p["frames_done"]      # RAW: now the total is known
                 p["frames_left"] = 0
                 p["percent"] = 100.0
                 p["eta_sec"] = 0.0
