@@ -667,7 +667,7 @@
       </div>
       <div class="mascot-stage" onclick="pokeMascot()" title="Poke her!">
         <div class="mascot-bubble" id="mascotBubble">READY TO CRUNCH!</div>
-        <canvas id="mascotCanvas" width="157" height="412"></canvas>
+        <canvas id="mascotCanvas" width="157" height="424"></canvas>
       </div>
     </div>
   </div>
@@ -1085,7 +1085,7 @@ function updateMascotBubble(poked = false) {
   if (!cv) return;
   const ctx = cv.getContext('2d');
   ctx.imageSmoothingEnabled = false;
-  const W = MASCOT_W, H = MASCOT_H, FPS = 24, AHOGE_ROWS = 10, WAIST_ROW = 150, OX = 10, OY = 12;
+  const W = MASCOT_W, H = MASCOT_H, FPS = 24, AHOGE_ROWS = 10, WAIST_ROW = 150, OX = 10, OY = 20, HOP = 16;
   const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const spr = mk(), glowRun = mk(), glowDone = mk();
   let ready = false;
@@ -1126,7 +1126,8 @@ function updateMascotBubble(poked = false) {
     const isPoked = pokeLeft > 0;
 
     // hop only on poke (a small arc), otherwise the whole body stays planted
-    const hop = isPoked ? -Math.round(Math.sin((1 - pokeLeft / 750) * Math.PI) * 8) : 0;
+    const air = isPoked ? Math.sin((1 - pokeLeft / 750) * Math.PI) : 0;      // 0 on the ground .. 1 at the top of the jump
+    const hop = -Math.round(air * HOP);
     // breathing: everything above the waist up by 1 px (slow when idle or asleep, quicker while rendering / done)
     const breathPeriod = mood === 'sleep' ? 3.8 : mood === 'shock' ? 0.35 : isRun ? 0.9 : isDone ? 0.7 : 2.4;
     const breath = (t % breathPeriod) < breathPeriod / 2 ? 0 : -1;
@@ -1134,10 +1135,19 @@ function updateMascotBubble(poked = false) {
     const shake = (mood === 'shock' && mascotShockUntil - now > 5200) || mood === 'annoyed' ? (frame % 2 ? 2 : -2) : 0;
     const ox = OX + shake, oy = OY + hop;
 
-    // ground shadow (shrinks while she is in the air)
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    const sh = hop ? 8 : 0;
-    ctx.fillRect(OX + 20 + sh, OY + H - 6, W - 44 - sh * 2, 8);
+    // ground shadow: a soft round blob under her feet; it stays on the floor and gets smaller and
+    // lighter while she is in the air
+    const shR = 50 - air * 16, shX = OX + 68, shY = OY + H - 5;
+    ctx.save();
+    ctx.translate(shX, shY);
+    ctx.scale(1, 0.17);
+    const shG = ctx.createRadialGradient(0, 0, 0, 0, 0, shR);
+    shG.addColorStop(0, `rgba(0,0,0,${(0.85 - air * 0.3).toFixed(2)})`);
+    shG.addColorStop(0.65, `rgba(0,0,0,${(0.55 - air * 0.22).toFixed(2)})`);
+    shG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = shG;
+    ctx.beginPath(); ctx.arc(0, 0, shR, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 
     // ahoge: only the tip sways, -1 / 0 / +1 / 0
     const sway = [0, 1, 0, -1][Math.floor(t / (isRun ? 0.18 : 0.45)) % 4];
