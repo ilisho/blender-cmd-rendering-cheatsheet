@@ -983,22 +983,22 @@ const MASCOT_BASE = [
   "...........KHHHOHOHOOHHOWWWWWO............",
   "...........OOOOEHHOOROOOWWOOWOK...........",
   "........KKOOOOOEOOOOsOOWDWWWWOOOKK........",
-  ".........KROOOOROOOOSSOOOEWEOOOOO.........",
-  "..........KOOOOSOOOOSSSSEOOOOOOK..........",
-  "..........OOOOEOSSOSSSSOSOOOROOOK.........",
-  "..........OEOOOSSSSSSSSSSSOOsEOEOKK.......",
-  "..........EROOOSKKKSSSSKKKSOSEOORK........",
-  "..........KKOOESWEESSSSWEESODDEOK.........",
-  "..........KKODOSEEESSSSEEESODEEEE.........",
+  ".........KROOOOROOOOODOOOEWEOOOOO.........",
+  "..........KOOOOOOODOOODOOOOOOOOK..........",
+  "..........OOOOEOSSOSSOOSOSOOROOOK.........",
+  "..........OEOOOSKKKSSSSKKKSOsEOEOKK.......",
+  "..........EROOOSWRESSSSWRESOSEOORK........",
+  "..........KKOOESERHSSSSERHSODDEOK.........",
+  "..........KKODOSEHHSSSSEHHSODEEEE.........",
   "............KDDssSSSSSSSSssODEERE.........",
-  "...........KEEDSSSSStSStSSSODEERK.........",
-  "..........KKEEEDDSSSSttSROOODDEK..........",
-  "............EEEDDDSSSSStEOODDEEK..........",
-  "............ERODDDDBSREHsORDDK.K..........",
-  "............KROEKKBBBEsHsOBKKK............",
-  ".............KROKbBBssHsBOBK..............",
-  "............KBBRBbBHHssgbRBBKKKKK.........",
-  "...........KBbBBBBsHHssgbREBBbbbbK........",
+  "...........KEEDDSSSSttSSSSDODEERK.........",
+  "..........KKEEEDDsSSSSSSsDDODDEK..........",
+  "............EEEEDDDsSSsDDDEDDEEK..........",
+  "............ERODDDRtsstRDORDDK.K..........",
+  "............KROEKBbBbbBbBOBKKK............",
+  ".............KROKbBsSSsBBOBK..............",
+  "............KBBRBbHsSSsHbRBBKKKKK.........",
+  "...........KBbBBBHsSSSSsHREBBbbbbK........",
   "..........KbBbbODKsSSSSSbbEOgggggbK.......",
   ".........KbbKgObBsSSSSSSBbbHOgggtbK.......",
   ".........KbBBbbbsSSSSSSSbbbbOOKbbbK.......",
@@ -1091,17 +1091,17 @@ const MASCOT_BASE = [
   ".................................KKBBBBK..",
   "...................................KKKK..."
 ];
-// face rows (cols 15..26) used for blinking / winking
+// face rows (cols 15..26): eyes are rows 15-18 (lashes + 3 rows of iris), mouth rows 20-21
 const EYE_COL = 15;
-const EYE_OPEN  = { 16: "SKKKSSSSKKKS", 17: "SWEESSSSWEES", 18: "SEEESSSSEEES" };
-const EYE_BLINK = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS" };
-const EYE_WINK  = { 16: "SSSSSSSSKKKS", 17: "SKKKSSSSWEES", 18: "SSSSSSSSEEES" };
+const EYE_OPEN  = { 15: "SKKKSSSSKKKS", 16: "SWRESSSSWRES", 17: "SERHSSSSERHS", 18: "SEHHSSSSEHHS" };
+const EYE_BLINK = { 15: "SSSSSSSSSSSS", 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS" };
+const EYE_WINK  = { 15: "SSSSSSSSKKKS", 16: "SSSSSSSSWRES", 17: "SKKKSSSSERHS", 18: "SSSSSSSSEHHS" };
 // moods: eyes (rows 16-18) + mouth (rows 20-21), same 12 columns
-const FACE_HAPPY   = { 16: "SSKSSSSSSKSS", 17: "SKSKSSSSKSKS", 18: "SSSSSSSSSSSS", 20: "SSSSSttttSSS", 21: "DDSSSSttSROO" };   // ^ ^ and a grin
-const FACE_SHOCK   = { 16: "SKKKSSSSKKKS", 17: "SWEWSSSSWEWS", 18: "SWWWSSSSWWWS", 20: "SSSSSSttSSSS", 21: "DDSSSSttSROO" };   // wide eyes, "o" mouth
-const FACE_SLEEP   = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS", 20: "SSSSSSSSSSSS", 21: "DDSSSSttSROO" };   // closed eyes
-const FACE_HALF    = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SEEESSSSEEES" };                                              // heavy eyelids
-const FACE_ANNOYED = { 16: "SKSSSSSSSSKS", 17: "SSKSSSSSSKSS", 18: "SKSSSSSSSSKS", 20: "SSSSSSSSSSSS", 21: "DDSSSttttROO" };   // > <
+const FACE_HAPPY   = { 15: "SSSSSSSSSSSS", 16: "SSKSSSSSSKSS", 17: "SKSKSSSSKSKS", 18: "SSSSSSSSSSSS", 20: "DSSSttttSSSD", 21: "DDsSSttSSsDD" };   // ^ ^ and a grin
+const FACE_SHOCK   = { 15: "SKKKSSSSKKKS", 16: "SWWWSSSSWWWS", 17: "SWRWSSSSWRWS", 18: "SWWWSSSSWWWS", 20: "DSSSSttSSSSD", 21: "DDsSSttSSsDD" };   // wide eyes, "o" mouth
+const FACE_SLEEP   = { 15: "SSSSSSSSSSSS", 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS", 20: "DSSSSSSSSSSD", 21: "DDsSSttSSsDD" };   // closed eyes
+const FACE_HALF    = { 15: "SSSSSSSSSSSS", 16: "SKKKSSSSKKKS", 17: "SERHSSSSERHS", 18: "SEHHSSSSEHHS" };                                              // heavy eyelids
+const FACE_ANNOYED = { 15: "SSSSSSSSSSSS", 16: "SKSSSSSSSSKS", 17: "SSKSSSSSSKSS", 18: "SKSSSSSSSSKS", 20: "DSSSSSSSSSSD", 21: "DDsSttttSsDD" };   // > <
 const MASCOT_W = MASCOT_BASE[0].length, MASCOT_H = MASCOT_BASE.length;
 
 let mascotPokeUntil = 0;   // performance.now() time when the poke reaction ends
