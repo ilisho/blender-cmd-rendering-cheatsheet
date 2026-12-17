@@ -665,7 +665,7 @@
       <div class="panel-head" style="width:100%;justify-content:center;">
         <span>[ BLND-CHAN ]</span>
       </div>
-      <div class="mascot-stage" onclick="pokeMascot()" title="Poke her!">
+      <div class="mascot-stage" onclick="pokeMascot()" ondblclick="cubeToggle()" title="Poke her!">
         <div class="mascot-bubble" id="mascotBubble">READY TO CRUNCH!</div>
         <canvas id="mascotCanvas" width="123" height="326"></canvas>
       </div>
@@ -1010,6 +1010,23 @@ const MASCOT_FACES = {
 };
 
 let mascotPokeUntil = 0;   // performance.now() time when the poke reaction ends
+// A secret: poke her 100 times and her head turns into the DEFAULT CUBE. After that a double-click
+// on her switches the cube on and off. Kept in the browser's storage of this PC.
+const cubeLsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const cubeLsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const CUBE_POKES = 100;
+let cubePokes = parseInt(cubeLsGet('crunchPokes') || '0', 10) || 0;
+let cubeUnlocked = cubeLsGet('crunchCube') === '1';
+let cubeOn = cubeUnlocked && cubeLsGet('crunchCubeOn') === '1';
+let cubeSayUntil = 0;
+function cubeToggle() {
+  if (!cubeUnlocked) return;
+  cubeOn = !cubeOn;
+  cubeLsSet('crunchCubeOn', cubeOn ? '1' : '0');
+  cubeSayUntil = performance.now() + 2600;
+  playBeep(cubeOn ? 660 : 880, 0.07);
+  updateMascotBubble(true);
+}
 let mascotQuoteIdx = 0;
 const IDLE_QUOTES = [
   "READY TO CRUNCH!",
@@ -1064,6 +1081,25 @@ function mascotMood(now) {
 
 function pokeMascot() {
   const now = performance.now();
+  if (!cubeUnlocked) {
+    cubePokes++;
+    cubeLsSet('crunchPokes', String(cubePokes));
+    if (cubePokes >= CUBE_POKES) {                      // achievement!
+      cubeUnlocked = cubeOn = true;
+      cubeLsSet('crunchCube', '1'); cubeLsSet('crunchCubeOn', '1');
+      cubeSayUntil = now + 7000;
+      mascotPokes = [];
+      mascotPokeUntil = now + 750;
+      [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playBeep(f, 0.12), i * 110));
+      const tEl = document.getElementById('toast');
+      tEl.textContent = '\u2605 ACHIEVEMENT UNLOCKED: DEFAULT CUBE \u2605  (double-click her to switch it)';
+      tEl.style.display = 'block';
+      clearTimeout(tEl._t);
+      tEl._t = setTimeout(() => tEl.style.display = 'none', 9000);
+      updateMascotBubble(true);
+      return;
+    }
+  }
   mascotPokes = mascotPokes.filter(t => now - t < 2500).concat(now);
   if (mascotPokes.length >= 4) {        // poked too much, too fast
     mascotPokes = [];
@@ -1087,6 +1123,7 @@ function updateMascotBubble(poked = false) {
   const st = appState.status || 'idle';
   const p = appState.progress || {};
   const mood = mascotMood(performance.now());
+  if (performance.now() < cubeSayUntil) { el.textContent = cubeOn ? "DON'T DELETE ME!" : "MY HEAD IS BACK!"; return; }
   if (mood === 'annoyed') { el.textContent = ANNOYED_QUOTES[mascotAnnoyedIdx]; return; }
   if (poked) {
     el.textContent = IDLE_QUOTES[mascotQuoteIdx];
@@ -1138,6 +1175,46 @@ function updateMascotBubble(poked = false) {
   };
   img.src = MASCOT_PNG;
   let lastFrame = -1, nextBubble = 0;
+
+  // the DEFAULT CUBE head: front, top and right side, with the orange outline of a selected object
+  const CFX = 29, CFY = 16, CFS = 43, CD = 8;            // front face: left, top, size; depth of the top / side
+  const cube = mk();
+  (() => {
+    const c = cube.getContext('2d');
+    const faceAt = (x, y) => {
+      if (x >= CFX && x < CFX + CFS && y >= CFY && y < CFY + CFS) return 1;                       // front
+      const k = CFY - y;                                                                          // rows above the front
+      if (k >= 1 && k <= CD && x >= CFX + k && x < CFX + CFS + k) return 2;                       // top
+      const j = x - (CFX + CFS - 1);                                                              // columns right of the front
+      if (j >= 1 && j <= CD && y >= CFY - j && y < CFY + CFS - j) return 3;                       // right side
+      return 0;
+    };
+    const col = { 1: '#b4b4b4', 2: '#dcdcdc', 3: '#858585' };
+    for (let y = 0; y < CFY + CFS + 2; y++) for (let x = CFX - 2; x < CFX + CFS + CD + 2; x++) {
+      const f = faceAt(x, y);
+      if (f) { c.fillStyle = col[f]; c.fillRect(x, y, 1, 1); continue; }
+      if (faceAt(x - 1, y) || faceAt(x + 1, y) || faceAt(x, y - 1) || faceAt(x, y + 1)) { c.fillStyle = '#ff9a2e'; c.fillRect(x, y, 1, 1); }
+    }
+    c.fillStyle = 'rgba(0,0,0,0.28)';                                                             // the two inner edges
+    c.fillRect(CFX, CFY, CFS, 1); c.fillRect(CFX + CFS - 1, CFY, 1, CFS);
+  })();
+  // faces for the cube: [x, y, w, h] dark rects on the front face (eyes ~ x 39 and 58, mouth ~ y 46)
+  const CUBE_EYES = {
+    open:   [[39, 30, 5, 7], [57, 30, 5, 7]],
+    closed: [[38, 34, 7, 1], [56, 34, 7, 1]],
+    wink:   [[38, 34, 7, 1], [57, 30, 5, 7]],
+    happy:  [[39, 32, 5, 1], [38, 33, 1, 2], [44, 33, 1, 2], [57, 32, 5, 1], [56, 33, 1, 2], [62, 33, 1, 2]],
+    shock:  [[38, 28, 7, 10], [56, 28, 7, 10]],
+    half:   [[39, 33, 5, 4], [57, 33, 5, 4], [38, 32, 7, 1], [56, 32, 7, 1]],
+    angry:  [[39, 31, 5, 6], [57, 31, 5, 6], [37, 27, 3, 1], [39, 28, 3, 1], [41, 29, 3, 1], [61, 27, 3, 1], [59, 28, 3, 1], [57, 29, 3, 1]],
+  };
+  const CUBE_MOUTH = {
+    smile: [[46, 47, 9, 1], [45, 46, 1, 1], [55, 46, 1, 1]],
+    grin:  [[45, 45, 11, 1], [46, 46, 9, 3]],
+    oh:    [[48, 44, 5, 6]],
+    flat:  [[45, 47, 11, 1]],
+    tiny:  [[49, 47, 3, 1]],
+  };
 
   function drawMascot(now) {
     requestAnimationFrame(drawMascot);
@@ -1195,7 +1272,21 @@ function updateMascotBubble(poked = false) {
       : mood === 'sleep' ? MASCOT_FACES.sleep
       : mood === 'sleepy' ? MASCOT_FACES.half
       : blinking ? MASCOT_FACES.blink : null;
-    if (face) for (const [c, x, y, w, h] of face) { ctx.fillStyle = MC[c]; ctx.fillRect(ox + x, oy + y + breath, w, h); }
+    if (face && !cubeOn) for (const [c, x, y, w, h] of face) { ctx.fillStyle = MC[c]; ctx.fillRect(ox + x, oy + y + breath, w, h); }
+    if (cubeOn) {
+      ctx.drawImage(cube, ox, oy + breath);
+      band(0, AHOGE_ROWS, sway + 2, breath);                  // her ahoge still sticks out of the top
+      const eyes = mood === 'annoyed' ? 'angry' : (mood === 'shock' || mood === 'wake') ? 'shock' : isPoked ? 'wink'
+        : (mood === 'cheer' || mood === 'happy') ? 'happy' : mood === 'sleep' ? 'closed' : mood === 'sleepy' ? 'half' : blinking ? 'closed' : 'open';
+      const mouth = mood === 'annoyed' ? 'flat' : (mood === 'shock' || mood === 'wake') ? 'oh' : (mood === 'cheer' || mood === 'happy' || isPoked) ? 'grin'
+        : mood === 'sleep' ? 'tiny' : mood === 'sleepy' ? 'flat' : 'smile';
+      ctx.fillStyle = '#26262c';
+      for (const [x, y, w, h] of CUBE_EYES[eyes].concat(CUBE_MOUTH[mouth])) ctx.fillRect(ox + x, oy + y + breath, w, h);
+      ctx.fillStyle = '#ffffff';
+      if (eyes === 'open' || eyes === 'shock' || eyes === 'angry') { ctx.fillRect(ox + 40, oy + (eyes === 'shock' ? 29 : 31) + breath, 1, 2); ctx.fillRect(ox + 58, oy + (eyes === 'shock' ? 29 : 31) + breath, 1, 2); }
+      if (eyes === 'wink') ctx.fillRect(ox + 58, oy + 31 + breath, 1, 2);
+      if (mouth === 'grin') ctx.fillRect(ox + 47, oy + 46 + breath, 7, 1);
+    }
 
     // outfit trims: a soft light wave runs down the body while rendering (green when everything is done)
     if (isRun || isDone) {
