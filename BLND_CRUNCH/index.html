@@ -791,8 +791,33 @@ function uiZoom(dir) {
   uiScale = dir === 0 ? 1 : uiScale + dir * 0.1;
   applyUiZoom();
   try { localStorage.setItem('crunch_ui_zoom', String(uiScale)); } catch (e) {}
+  api('/api/ui', { zoom: uiScale }).catch(() => {});      // also kept in the tool's own settings
 }
 applyUiZoom();
+// The browser forgot the text size (cleared data / another browser)? Take the one saved in the tool's settings.
+let uiSynced = false;
+function syncUiFromServer(st) {
+  if (uiSynced || !st || !st.ui) return;
+  uiSynced = true;
+  let ls = null;
+  try { ls = localStorage.getItem('crunch_ui_zoom'); } catch (e) {}
+  if (!ls && st.ui.zoom && st.ui.zoom !== uiScale) { uiScale = st.ui.zoom; applyUiZoom(); }
+}
+// Window size and place: remembered, so the tool opens next time the way you left it.
+function uiWindowInfo() {
+  const max = window.outerWidth >= screen.availWidth && window.outerHeight >= screen.availHeight;
+  return max ? { max: true } : { max: false, w: window.outerWidth, h: window.outerHeight, x: window.screenX, y: window.screenY };
+}
+let uiWinTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(uiWinTimer);
+  uiWinTimer = setTimeout(() => api('/api/ui', uiWindowInfo()).catch(() => {}), 700);
+});
+window.addEventListener('pagehide', () => {      // closing: also catches a window that was only moved
+  try {
+    fetch('/api/ui', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Crunch-Token': CRUNCH_TOKEN }, body: JSON.stringify(uiWindowInfo()) });
+  } catch (e) {}
+});
 
 // ================= OPTIONAL 8-BIT KEYGEN CHIPTUNE =================
 let audioCtx = null, chipTimer = null, chipOn = false, stepIdx = 0;
@@ -1218,6 +1243,7 @@ setInterval(() => { if (appState.status === 'running') renderProgress(); }, 500)
 
 function renderState(st) {
   appState = st;
+  syncUiFromServer(st);
   const exeEl = document.getElementById('blenderExe');
   if (document.activeElement !== exeEl) exeEl.value = st.blender_exe || '';
   renderBlenderPick(st);

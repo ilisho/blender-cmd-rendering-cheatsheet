@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.9.5 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.6 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.6: the window opens the way you left it: text size, window size, its place on the screen and
+        maximized or not are remembered (in config.json, so clearing browser data does not reset them).
 v0.9.5: narrow window / big text size: header buttons go to a second row instead of running off the
         edge, the Blender path field shrinks, the progress bar stays inside its panel.
         When the window is too small for everything, nothing is cut off any more: the whole window

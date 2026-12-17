@@ -188,6 +188,23 @@ RECOVERED = []   # jobs found interrupted (power cut / crash) at startup
 SAVE_LOCK = threading.Lock()
 
 
+def clean_ui(d, base=None):
+    """Window look that is remembered between launches: text size, window size / place, maximized."""
+    out = dict(base or {})
+    if not isinstance(d, dict):
+        return out
+    def num(k, lo, hi, cast=int):
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi:
+            out[k] = cast(v)
+    num("zoom", 0.8, 2.0, lambda v: round(float(v), 1))
+    num("w", 480, 12000); num("h", 360, 12000)
+    num("x", -20000, 20000); num("y", -20000, 20000)
+    if isinstance(d.get("max"), bool):
+        out["max"] = d["max"]
+    return out
+
+
 def save_config():
     try:
         with STATE_LOCK:
@@ -199,6 +216,7 @@ def save_config():
                 "factory_startup": STATE["factory_startup"],
                 "queue": STATE["queue"],
                 "known_dirs": STATE.get("known_dirs", [])[-40:],
+                "ui": STATE.get("ui", {}),
             }, indent=2, ensure_ascii=False)
         with SAVE_LOCK:
             tmp = CONFIG_PATH + ".tmp"
@@ -229,6 +247,7 @@ def load_config():
             STATE["factory_startup"] = data["factory_startup"]
         if isinstance(data.get("known_dirs"), list):
             STATE["known_dirs"] = [d for d in data["known_dirs"] if isinstance(d, str)]
+        STATE["ui"] = clean_ui(data.get("ui"))
         if isinstance(data.get("queue"), list):
             for j in data["queue"]:
                 if j.get("status") == "running" and j.get("resume_at") is not None:
@@ -398,6 +417,7 @@ def state_snapshot(now=None):
                       for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
+            "ui": dict(STATE.get("ui", {})),
             "progress": STATE["progress"],
             "server_time": now,
         }
@@ -2627,6 +2647,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
 
+        if parsed.path == "/api/ui":           # text size / window size and place, remembered for the next launch
+            with STATE_LOCK:
+                STATE["ui"] = clean_ui(body, STATE.get("ui", {}))
+            save_config()
+            self._send_json({"ok": True})
+            return
+
         if parsed.path == "/api/settings":
             with STATE_LOCK:
                 if "blender_exe" in body:
@@ -2818,7 +2845,15 @@ def open_ui(port):
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     ):
         if os.path.exists(edge):
-            subprocess.Popen([edge, f"--app={url}", "--window-size=1280,900"])
+            ui = STATE.get("ui", {})
+            args = [edge, f"--app={url}"]
+            if ui.get("max"):
+                args.append("--start-maximized")
+            else:                                   # the size / place the window had last time (1280 x 900 the first time)
+                args.append(f"--window-size={ui.get('w', 1280)},{ui.get('h', 900)}")
+                if "x" in ui and "y" in ui:
+                    args.append(f"--window-position={ui['x']},{ui['y']}")
+            subprocess.Popen(args)
             return
     os.startfile(url)
 
