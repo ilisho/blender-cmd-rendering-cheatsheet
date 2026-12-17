@@ -297,15 +297,36 @@ def raw_command(job):
     return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", text]
 
 
-def raw_frame_info(text):
-    """Best guess of the frame count from -s/-e (or -f) pairs in a RAW command, for the progress bar."""
+def raw_frame_info(text, shell="ps"):
+    """Best guess of the frame range / count in a RAW command, for the progress bar only."""
+    # First try the real parser (the CONVERT TO JOB one): it knows variables, -j steps and stages.
+    try:
+        res = parse_raw_command(text, shell)
+    except Exception:
+        res = {"ok": False}
+    if res.get("ok"):
+        starts, ends, total = [], [], 0
+        for jf in res["jobs"]:
+            if jf.get("stages"):
+                for st in jf["stages"]:
+                    starts.append(st["start"]); ends.append(st["end"]); total += max(0, st["end"] - st["start"] + 1)
+            elif jf.get("render_mode") == "single":
+                starts.append(jf["single_frame"]); ends.append(jf["single_frame"]); total += 1
+            elif jf.get("render_mode") == "anim":
+                a, b, j = jf["frame_start"], jf["frame_end"], max(1, jf.get("frame_step", 1))
+                starts.append(a); ends.append(b); total += max(1, ((b - a) // j) + 1)
+            else:
+                return None, None, 0    # a call renders the .blend's own range: the total is not known
+        if total:
+            return min(starts), max(ends), total
+    # Rough fallback for commands the parser refuses (loops etc.)
     pairs = [(int(a), int(b)) for a, b in re.findall(r"-s\s+(-?\d+)\s+-e\s+(-?\d+)", text or "")]
     if pairs:
         return min(a for a, _ in pairs), max(b for _, b in pairs), max(1, sum(max(0, b - a + 1) for a, b in pairs))
     singles = re.findall(r"-f\s+(-?\d+)", text or "")
     if singles:
         return int(singles[0]), int(singles[-1]), len(singles)
-    return None, None, 0        # -a with the .blend's own range: the total is not known (0 = unknown)
+    return None, None, 0        # unknown (0 = the UI shows TOTAL UNKNOWN)
 
 
 def job_cmd_text(job, shell="cmd", blender_exe=None, factory_startup=False):
@@ -1791,7 +1812,7 @@ def render_worker():
             f_step = 1 if is_single else max(1, int(job.get("frame_step", 1)))
             total_frames = 1 if is_single else max(1, ((f_end - f_start) // f_step) + 1)
             if is_raw:
-                f_start, f_end, total_frames = raw_frame_info(job.get("raw_cmd", ""))
+                f_start, f_end, total_frames = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps")
                 f_step = 1
             has_stages = bool(job_stages(job)) and not is_raw and not job.get("lock")
             if has_stages:

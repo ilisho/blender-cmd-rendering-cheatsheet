@@ -1158,6 +1158,7 @@ function renderProgress() {
   else if (st.status === 'aborting') txt = 'ABORTING...';
   else if (st.status === 'countdown') txt = `COMPLETED // ${(st.post_action || '').toUpperCase()} IN ${st.countdown_sec}s`;
   else if (pct >= 100) txt = `COMPLETED // ${p.frames_total || 0} FRAMES // 100%`;
+  else if (p.frames_done && !p.frames_total) txt = `STOPPED // ${p.frames_done} DONE`;
   else if (p.frames_done) txt = `STOPPED // ${p.frames_done}/${p.frames_total} // ${pct.toFixed(1)}%`;
   else txt = 'IDLE // 0.0%';
   document.getElementById('progText').innerHTML = `<span>${txt}</span>`;
