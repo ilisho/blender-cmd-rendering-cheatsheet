@@ -4,7 +4,9 @@ Inspired by ilisho/blender-cmd-rendering-cheatsheet
 v0.9.2: progress bar text no longer wraps out of sight (long RAW status is now "TOTAL ?" with the
         explanation in its tooltip; the text clips with ... instead of spilling into the stats row).
         When the total is unknown the bar fills with the CURRENT frame's sample progress instead of
-        sitting empty (full bar = frame done, starts over on the next frame).
+        sitting empty (full bar = frame done, starts over on the next frame). And when a RAW command
+        takes its range from the .blend, the tool now asks the file in the background (like READ FILE)
+        right after you paste the command, so the bar usually gets the real total and ETA anyway.
 v0.9.1: fixes on top of the first 0.9.0 build: RAW progress bar is honest (real totals from the
         command, TOTAL UNKNOWN instead of a fake 1 frame / 100%, overlapping ranges, live SMP a/b
         and TILE x/y in the bar), tiled renders no longer confuse the frame %, shell hint (PS text

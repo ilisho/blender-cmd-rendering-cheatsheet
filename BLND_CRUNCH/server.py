@@ -1491,6 +1491,82 @@ def parse_raw_command(text, shell):
         return {"ok": False, "error": f"could not read this command ({type(e).__name__}: {e})", "jobs": [], "notes": notes, "skipped": skipped}
 
 
+_RAW_PROBING = set()
+
+
+def raw_range_probe(job_id):
+    """RAW command whose range comes from the .blend: ask the file in the background (same idea as
+    READ FILE), so the bar can show a real total. Quietly gives up when it can't know."""
+    with STATE_LOCK:
+        if job_id in _RAW_PROBING:
+            return
+        _RAW_PROBING.add(job_id)
+    try:
+        with STATE_LOCK:
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            if not job or job.get("render_mode") != "raw":
+                return
+            text, shell = job.get("raw_cmd") or "", job.get("raw_shell") or "ps"
+            exe = resolve_exe(STATE.get("blender_exe", ""))
+        res = parse_raw_command(text, shell)
+        if not res.get("ok") or not res["jobs"]:
+            return
+        starts, ends, total, need = [], [], 0, []
+        for jf in res["jobs"]:
+            if jf.get("stages"):
+                for st in jf["stages"]:
+                    starts.append(st["start"]); ends.append(st["end"]); total += max(1, st["end"] - st["start"] + 1)
+            elif jf.get("render_mode") == "single":
+                starts.append(jf["single_frame"]); ends.append(jf["single_frame"]); total += 1
+            elif jf.get("render_mode") == "anim":
+                a, b, j = jf["frame_start"], jf["frame_end"], max(1, jf.get("frame_step", 1))
+                starts.append(a); ends.append(b); total += max(1, ((b - a) // j) + 1)
+            else:
+                need.append(jf)
+        if not need:
+            return                              # the command carries its own range: nothing to probe
+        if len(need) > 3 or not exe or not os.path.exists(exe):
+            return
+        seen = {}
+        for jf in need:
+            key = (os.path.normcase(jf["blend_path"]), jf.get("scene_name") or "")
+            if key not in seen:
+                if not os.path.exists(jf["blend_path"]):
+                    return
+                expr = ("import bpy; s = bpy.data.scenes.get(%r) or bpy.context.scene; "
+                        "print('__BLND_RAWRANGE__', s.frame_start, s.frame_end, s.frame_step, flush=True)"
+                        % (jf.get("scene_name") or ""))
+                try:
+                    r = subprocess.run([exe, "-b", jf["blend_path"], "--python-expr", expr],
+                                       capture_output=True, text=True, errors="replace", timeout=600,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                except Exception:
+                    return
+                m = re.search(r"__BLND_RAWRANGE__\s+(-?\d+)\s+(-?\d+)\s+(\d+)", r.stdout or "")
+                if not m:
+                    return
+                seen[key] = (int(m.group(1)), int(m.group(2)), max(1, int(m.group(3))))
+            s0, e0, j0 = seen[key]
+            starts.append(s0); ends.append(e0); total += max(1, ((e0 - s0) // j0) + 1)
+        fs, fe = min(starts), max(ends)
+        with STATE_LOCK:
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            if not job or job.get("render_mode") != "raw" or (job.get("raw_cmd") or "") != text:
+                return                          # the command changed while we were reading
+            job["raw_range"] = {"start": fs, "end": fe, "total": total}
+            job["raw_range_cmd"] = text
+            if STATE.get("active_job_id") == job_id and STATE.get("status") == "running":
+                p = STATE["progress"]
+                if not p.get("frames_total"):   # it is rendering right now with TOTAL ? -> fill the real total in
+                    p["frame_start"], p["frame_end"], p["frames_total"] = fs, fe, total
+        push_log(f"[RAW] frame range from the .blend: {fs}-{fe} ({total} frames)", "ok")
+        save_config()
+        push_state()
+    finally:
+        with STATE_LOCK:
+            _RAW_PROBING.discard(job_id)
+
+
 def new_job_fields(blend_path):
     """Default job dict (same as a dropped .blend)."""
     return {
@@ -1821,6 +1897,9 @@ def render_worker():
             if is_raw:
                 f_start, f_end, total_frames = raw_info
                 f_step = 1
+                rr = job.get("raw_range")
+                if not total_frames and rr and job.get("raw_range_cmd") == (job.get("raw_cmd") or ""):
+                    f_start, f_end, total_frames = rr["start"], rr["end"], rr["total"]
             has_stages = bool(job_stages(job)) and not is_raw and not job.get("lock")
             if has_stages:
                 f_start, f_end, total_frames = stage_info(job)
@@ -2471,6 +2550,12 @@ class Handler(BaseHTTPRequestHandler):
                         job.pop("resume_at", None)
                         job["last_frame"] = None
                     job["output_path"] = resolve_output(job)
+                    probe_raw = (job.get("render_mode") == "raw" and ("raw_cmd" in fields or "raw_shell" in fields)
+                                 and (job.get("raw_cmd") or "").strip())
+                    if probe_raw:
+                        job.pop("raw_range", None); job.pop("raw_range_cmd", None)
+            if job and probe_raw:
+                threading.Thread(target=raw_range_probe, args=(jid,), daemon=True).start()
             save_config()
             push_state()
             self._send_json({"ok": True})
