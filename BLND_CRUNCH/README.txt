@@ -5,6 +5,9 @@ v0.9.7: TELEGRAM button: a message on your phone when the render queue finishes 
         optionally progress at 25 / 50 / 75%. Set up once per PC with your own bot key (@BotFather).
         The tool only sends: nothing is opened to the network, Telegram is not needed on the PC,
         the key stays in config.json on that PC and is never shown again or written to the log.
+        Window size / place really sticks now, also with two monitors: the tool window runs in its
+        own Edge profile (%LOCALAPPDATA%\BLND_CRUNCH\edge_profile), so a running Edge can no longer
+        override where it opens, and the window is nudged to the exact remembered size after start.
 v0.9.6: the window opens the way you left it: text size, window size, its place on the screen and
         maximized or not are remembered (in config.json, so clearing browser data does not reset them).
 v0.9.5: narrow window / big text size: header buttons go to a second row instead of running off the

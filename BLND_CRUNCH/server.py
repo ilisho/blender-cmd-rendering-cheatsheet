@@ -3023,6 +3023,15 @@ def open_ui(port):
         if os.path.exists(edge):
             ui = STATE.get("ui", {})
             args = [edge, f"--app={url}"]
+            # Own Edge profile: when the everyday Edge is already running (it nearly always is, in the background),
+            # Edge ignores --window-size / --window-position and opens the window wherever it likes (e.g. on the
+            # other monitor). A separate profile is a separate Edge, so the remembered size and place are used.
+            try:
+                prof = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "BLND_CRUNCH", "edge_profile")
+                os.makedirs(prof, exist_ok=True)
+                args += [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-background-mode"]
+            except OSError:
+                pass
             if ui.get("max"):
                 args.append("--start-maximized")
             else:                                   # the size / place the window had last time (1280 x 900 the first time)
