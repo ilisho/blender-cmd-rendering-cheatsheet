@@ -732,25 +732,6 @@
     b: Math.random()
   }));
 
-  // BLND_CRUNCH's own mark, 13 x 15 cells: a "C" with three strokes coming out of it
-  const CRUNCH_MARK = [
-    '.......OO....',
-    '.......OO....',
-    '..OO...OO....',
-    '...OO..OO....',
-    'OO..OO.OO....',
-    '.OO.OOOOOO...',
-    '..OOOOOOOOOO.',
-    '..OOOOOOOOOOO',
-    '..OOO.....OOO',
-    '..OOO........',
-    '..OOO........',
-    '..OOO.....OOO',
-    '..OOOOOOOOOOO',
-    '...OOOOOOOOO.',
-    '.....OOOOO...',
-  ];
-
   const verts = [
     [-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],
     [-1,-1, 1],[1,-1, 1],[1,1, 1],[-1,1, 1]
@@ -810,10 +791,20 @@
       return [cx + x3 * scale * p, cy + y3 * scale * p];
     });
 
-    // CRUNCH mark in the middle of the cube
-    const lu = 2, lx = cx - 13, ly = cy - 15;
-    ctx.fillStyle = '#ff9a2e';
-    CRUNCH_MARK.forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] === 'O') ctx.fillRect(lx + i * lu, ly + j * lu, lu, lu); });
+    // CRUNCH mark in the middle of the cube: a "C" with three strokes coming out of it
+    const mx = cx, my = cy + 6, mr = 8;
+    ctx.strokeStyle = '#ff9a2e';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0.7, Math.PI * 2 - 0.7); ctx.stroke();
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    [[90, 11], [122, 10], [154, 9]].forEach(([deg, len]) => {
+      const c = Math.cos(deg * Math.PI / 180), s2 = -Math.sin(deg * Math.PI / 180);
+      ctx.moveTo(mx + c * mr, my + s2 * mr); ctx.lineTo(mx + c * (mr + len), my + s2 * (mr + len));
+    });
+    ctx.stroke();
+    ctx.lineCap = 'butt';
 
     ctx.strokeStyle = '#4ea3ff';
     ctx.lineWidth = 1.25;
