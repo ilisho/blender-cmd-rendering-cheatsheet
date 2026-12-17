@@ -98,9 +98,10 @@
     text-shadow: 1px 1px 0 #000;
     margin-top: 2px;
   }
-  .header-badges { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+  /* narrow window / big text size: the title gives way first (it clips, never wraps), then the buttons go to a second row */
+  .header-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; align-items: center; flex: 0 1 auto; min-width: 0; }
   .header-badges .btn, .brand-title, .brand-sub { white-space: nowrap; }
-  .header-overlay > div:first-child { min-width: 0; overflow: hidden; }      /* big text size: the title clips, it never wraps */
+  .header-overlay > div:first-child { min-width: 0; overflow: hidden; flex: 0 1000 auto; }
   .marquee-bar {
     position: absolute;
     bottom: 0;
@@ -193,9 +194,10 @@
     flex-shrink: 0;
   }
   .field-grp { display: flex; align-items: center; gap: 5px; }
+  .toolbar .field-grp { min-width: 0; max-width: 100%; }      /* narrow window: fields shrink instead of running off the edge */
   .field-lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.7px; }
-  .exe-input { width: 290px; }
-  .exe-pick { max-width: 330px; }
+  .exe-input { width: 290px; min-width: 60px; flex: 0 1 290px; }
+  .exe-pick { max-width: 330px; min-width: 0; flex: 0 1 auto; }
 
   .countdown-bar {
     display: none;
@@ -415,7 +417,7 @@
   }
   .prog-wrap {
     flex: 1;
-    min-width: 240px;
+    min-width: min(240px, 100%);      /* never wider than its panel */
     display: flex;
     flex-direction: column;
     gap: 4px;
