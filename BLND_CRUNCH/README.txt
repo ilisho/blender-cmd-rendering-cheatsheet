@@ -3,7 +3,8 @@ Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
 v0.9.10: TELEGRAM: you can give each PC your own name for the messages (THIS PC IS CALLED), so the
          Windows computer name is not sent and you see at once which machine is writing.
-         BLND-CHAN strikes one of two poses (picked at random) with a quick white flash when you poke her, instead of jumping.
+         BLND-CHAN strikes one of two poses (picked at random) when you poke her, with a short glitch
+         and little pink marks flying off her head, instead of jumping.
 v0.9.9: New BLND_CRUNCH mark: a "C" with three strokes coming out of it (hair clip, header, icon).
 v0.9.8: BLND-CHAN got moods: happy eyes when a frame is saved and when the queue is done, a fright
         (wide eyes, sweat drop, !) when a job fails, heavy eyelids while paused, she dozes off after
