@@ -8,6 +8,8 @@ v0.9.0: CONVERT TO JOB in RAW mode - reads a CMD / PowerShell command or a small
         Shows what it recognised before changing anything; loops / functions are left as RAW.
         If it can't be sure the job would do the same as the command (computed $variables, options
         after -a, a render inside if / else, relative frames) it says why and leaves the job RAW.
+        RAW also warns when the text looks like a command for the other shell (PowerShell text
+        while SHELL is CMD, or the other way round) and offers a SWITCH button; nothing switches by itself.
 v0.8.1: review fixes - config.json is written atomically (a power cut mid-save can no longer wipe the
         queue); RAW + CMD keeps quotes / paths with spaces; READ FILE no longer un-pauses a paused job or
         resets a custom frame range; no double start; names / paths read from a .blend can no longer

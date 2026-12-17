@@ -506,6 +506,8 @@
   .modal-title { padding: 8px 12px; color: var(--orange-hi); letter-spacing: 1px; border-bottom: 1px solid #2a2a33; font-weight: 700; }
   .modal-body { margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: inherit; font-size: 0.85em; color: var(--text); flex: 1; }
   .modal-btns { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid #2a2a33; }
+  .raw-hint { flex-basis: 100%; display: flex; align-items: center; gap: 10px; color: var(--orange-hi); font-size: 0.85em; border: 1px dashed var(--orange); padding: 5px 8px; }
+  .raw-hint:empty { display: none; }
   .toast {
     position: fixed;
     bottom: 14px;
@@ -1364,6 +1366,32 @@ function framesPreview(a, b, st) {
 }
 
 // RAW / FREEHAND card: just a command box, run through CMD or PowerShell exactly as typed
+// "This looks like a PowerShell command, but SHELL is CMD" (and the other way round). Only a hint: nothing switches by itself.
+function rawShellGuess(cmd, sh) {
+  const t = String(cmd || '');
+  if (!t.trim()) return null;
+  const pick = list => { for (const re of list) { const m = t.match(re); if (m) return m[0].trim().slice(0, 24); } return null; };
+  if (sh === 'cmd') {
+    const hit = pick([/^\s*&\s*[{"']/m, /\b(Write-Host|Write-Output|Test-Path|Set-Location|Start-Sleep|Join-Path|Get-ChildItem|ForEach-Object|Tee-Object|Out-Null)\b/i,
+                      /\$env:\w+/i, /(^|[\s;(=])\$[A-Za-z_]\w*/m, /`[ \t]*$/m]);
+    return hit ? { to: 'ps', hit } : null;
+  }
+  const hit = pick([/^\s*@?echo\s+off\b/mi, /%~[a-z]*\d/i, /%[A-Za-z_]\w*%/, /^\s*set\s+"?\w+=/mi, /^\s*(setlocal|endlocal|goto|rem)\b/mi,
+                    /^\s*if\s+(not\s+)?exist\b/mi, /\^[ \t]*$/m]);
+  return hit ? { to: 'cmd', hit } : null;
+}
+function rawHintHtml(id, cmd, sh) {
+  const g = rawShellGuess(cmd, sh);
+  if (!g) return '';
+  const esc = x => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const now = sh === 'cmd' ? 'CMD' : 'POWERSHELL', other = g.to === 'ps' ? 'POWERSHELL' : 'CMD';
+  return `<span>&#9888; This looks like a ${other} command (found: <b>${esc(g.hit)}</b>), but SHELL is ${now} - it will most likely fail there.</span>
+    <button class="btn btn-sm" onclick="updJob(${jsArg(id)}, {raw_shell: '${g.to}'})" title="Nothing switches by itself - press this if the hint is right">SWITCH TO ${other}</button>`;
+}
+function rawHintUpd(ta, id, sh) {
+  const card = ta.closest('.job-card'), box = card && card.querySelector('.raw-hint');
+  if (box) box.innerHTML = rawHintHtml(id, ta.value, sh);
+}
 function rawGrid(j) {
   const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   const sh = j.raw_shell || 'ps';
@@ -1392,7 +1420,8 @@ function rawGrid(j) {
       <button class="btn btn-sm" onclick="fillRaw('${j.id}')" title="Start from the command this job would run with the normal settings (the .blend path, scene, output...)">FILL FROM SETTINGS</button>
       <button class="btn btn-sm" onclick="updJob('${j.id}', {raw_cmd: ''})" title="Empty the command box">CLEAR</button>
       <div class="field-grp" style="flex-basis:100%;">
-        <textarea class="code-inp raw-inp" spellcheck="false" placeholder="Paste a full command, e.g.&#10;blender -b &quot;C:\path\scene.blend&quot; -o &quot;C:\out\frame_####&quot; -s 1 -e 100 -a&#10;(PowerShell: multi-line scripts with & { ... } work too)" title="Runs exactly as typed when this job's turn comes" onchange="updJob('${j.id}', {raw_cmd: this.value})">${e(j.raw_cmd)}</textarea>
+        <textarea class="code-inp raw-inp" spellcheck="false" placeholder="Paste a full command, e.g.&#10;blender -b &quot;C:\path\scene.blend&quot; -o &quot;C:\out\frame_####&quot; -s 1 -e 100 -a&#10;(PowerShell: multi-line scripts with & { ... } work too)" title="Runs exactly as typed when this job's turn comes" onchange="updJob('${j.id}', {raw_cmd: this.value})" oninput="rawHintUpd(this, '${j.id}', '${sh}')">${e(j.raw_cmd)}</textarea>
+        <div class="raw-hint">${rawHintHtml(j.id, j.raw_cmd, sh)}</div>
       </div>
     </div>`;
 }
