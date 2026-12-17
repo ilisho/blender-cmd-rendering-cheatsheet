@@ -101,7 +101,9 @@
   /* narrow window / big text size: the title gives way first (it clips, never wraps), then the buttons go to a second row */
   .header-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; align-items: center; flex: 0 1 auto; min-width: 0; }
   .header-badges .btn, .brand-title, .brand-sub { white-space: nowrap; }
-  .header-overlay > div:first-child { min-width: 0; overflow: hidden; flex: 0 1000 auto; }
+  .header-overlay > div:first-child { min-width: 0; overflow: hidden; flex: 1 1 0; container-type: inline-size; }
+  .brand-title, .brand-sub { overflow: hidden; text-overflow: ellipsis; }
+  @container (max-width: 170px) { .brand-title, .brand-sub { visibility: hidden; } }      /* no room for the title: hide it rather than show two letters */
   .marquee-bar {
     position: absolute;
     bottom: 0;
@@ -477,6 +479,15 @@
   .lvl-fra  { color: var(--blue-hi); }
   .lvl-cmd  { color: #c084fc; }
   .lvl-info { color: #b8bcc8; }
+
+  /* === SMALL WINDOW / BIG TEXT SIZE: nothing is cut off - the whole window scrolls instead === */
+  body { overflow: auto; min-width: 480px; }           /* never squeezed narrower than this: it scrolls sideways instead */
+  .workspace { flex: 1 0 auto; }                       /* never squeezed below what its panels need */
+  .queue-panel { flex: 1 1 0; min-height: min-content; }
+  .queue-list { flex: 1 1 0; min-height: 120px; }      /* long queues still scroll inside the panel */
+  .exec-row { flex: 1.25 1 0; min-height: min-content; }
+  .exec-panel { min-height: min-content; }
+  .console-box { flex: 1 1 0; min-height: 90px; }      /* the log keeps a few lines, and scrolls inside */
 
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: #101014; }
