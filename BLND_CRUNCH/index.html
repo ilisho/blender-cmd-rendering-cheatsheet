@@ -1096,6 +1096,12 @@ const EYE_COL = 15;
 const EYE_OPEN  = { 16: "SKKKSSSSKKKS", 17: "SWEESSSSWEES", 18: "SEEESSSSEEES" };
 const EYE_BLINK = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS" };
 const EYE_WINK  = { 16: "SSSSSSSSKKKS", 17: "SKKKSSSSWEES", 18: "SSSSSSSSEEES" };
+// moods: eyes (rows 16-18) + mouth (rows 20-21), same 12 columns
+const FACE_HAPPY   = { 16: "SSKSSSSSSKSS", 17: "SKSKSSSSKSKS", 18: "SSSSSSSSSSSS", 20: "SSSSSttttSSS", 21: "DDSSSSttSROO" };   // ^ ^ and a grin
+const FACE_SHOCK   = { 16: "SKKKSSSSKKKS", 17: "SWEWSSSSWEWS", 18: "SWWWSSSSWWWS", 20: "SSSSSSttSSSS", 21: "DDSSSSttSROO" };   // wide eyes, "o" mouth
+const FACE_SLEEP   = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SSSSSSSSSSSS", 20: "SSSSSSSSSSSS", 21: "DDSSSSttSROO" };   // closed eyes
+const FACE_HALF    = { 16: "SSSSSSSSSSSS", 17: "SKKKSSSSKKKS", 18: "SEEESSSSEEES" };                                              // heavy eyelids
+const FACE_ANNOYED = { 16: "SKSSSSSSSSKS", 17: "SSKSSSSSSKSS", 18: "SKSSSSSSSSKS", 20: "SSSSSSSSSSSS", 21: "DDSSSttttROO" };   // > <
 const MASCOT_W = MASCOT_BASE[0].length, MASCOT_H = MASCOT_BASE.length;
 
 let mascotPokeUntil = 0;   // performance.now() time when the poke reaction ends
@@ -1114,10 +1120,58 @@ const RUN_QUOTES = [
   "HOLD ON, RENDERING!"
 ];
 
+const ANNOYED_QUOTES = ["HEY! STOP POKING!", "I'M WORKING HERE!", "DO I POKE YOU?!", "ONE MORE AND I QUIT!"];
+// What she reacts to (all times are performance.now() values)
+let mascotShockUntil = 0, mascotCheerUntil = 0, mascotAnnoyedUntil = 0, mascotWakeUntil = 0, mascotDoneAt = 0;
+let mascotLastActive = performance.now(), mascotPokes = [], mascotSeen = null, mascotAnnoyedIdx = 0;
+const MASCOT_SLEEP_AFTER = 180000;      // 3 min with nothing going on: she dozes off
+
+function mascotOnState(st) {            // called with every state from the server
+  const now = performance.now(), p = st.progress || {};
+  const err = (st.queue || []).filter(j => j.status === 'error').length;
+  if (mascotSeen) {
+    if (err > mascotSeen.err) mascotShockUntil = now + 6000;                                              // a job just failed
+    if (st.status === 'running' && (p.frames_done || 0) > mascotSeen.done) mascotCheerUntil = now + 700;  // a frame just got saved
+    if (st.status !== 'running' && mascotSeen.status === 'running' && (p.percent || 0) >= 100) mascotDoneAt = now;
+  }
+  if (st.status === 'running') mascotLastActive = now;
+  mascotSeen = { err, done: p.frames_done || 0, status: st.status };
+}
+function mascotMood(now) {
+  if (window.mascotForce) return window.mascotForce;
+  const st = appState || {};
+  if (now < mascotAnnoyedUntil) return 'annoyed';
+  if (now < mascotShockUntil) return 'shock';
+  if (now < mascotWakeUntil) return 'wake';
+  if (now < mascotPokeUntil) return 'poke';
+  if (st.status === 'running') return now < mascotCheerUntil ? 'cheer' : 'run';
+  if (st.status === 'countdown') return 'sleepy';
+  if (now - mascotLastActive > MASCOT_SLEEP_AFTER) return 'sleep';
+  if ((st.queue || []).some(j => j.status === 'paused')) return 'sleepy';
+  if (st.status === 'idle' && st.progress && st.progress.percent >= 100) return (mascotDoneAt && now - mascotDoneAt < 8000) ? 'happy' : 'done';
+  return 'idle';
+}
+['mousemove', 'mousedown', 'keydown'].forEach(t => document.addEventListener(t, () => {
+  const now = performance.now();
+  if (now - mascotLastActive > MASCOT_SLEEP_AFTER && (appState.status || 'idle') !== 'running') mascotWakeUntil = now + 900;   // woken up
+  mascotLastActive = now;
+}, true));
+
 function pokeMascot() {
+  const now = performance.now();
+  mascotPokes = mascotPokes.filter(t => now - t < 2500).concat(now);
+  if (mascotPokes.length >= 4) {        // poked too much, too fast
+    mascotPokes = [];
+    mascotAnnoyedUntil = now + 2600;
+    mascotAnnoyedIdx = (mascotAnnoyedIdx + 1) % ANNOYED_QUOTES.length;
+    playBeep(220, 0.09);
+    setTimeout(() => playBeep(180, 0.12), 90);
+    updateMascotBubble(true);
+    return;
+  }
   playBeep(980, 0.05);
   setTimeout(() => playBeep(1320, 0.06), 60);
-  mascotPokeUntil = performance.now() + 750;
+  mascotPokeUntil = now + 750;
   mascotQuoteIdx = (mascotQuoteIdx + 1) % IDLE_QUOTES.length;
   updateMascotBubble(true);
 }
@@ -1127,10 +1181,16 @@ function updateMascotBubble(poked = false) {
   if (!el) return;
   const st = appState.status || 'idle';
   const p = appState.progress || {};
+  const mood = mascotMood(performance.now());
+  if (mood === 'annoyed') { el.textContent = ANNOYED_QUOTES[mascotAnnoyedIdx]; return; }
   if (poked) {
     el.textContent = IDLE_QUOTES[mascotQuoteIdx];
     return;
   }
+  if (mood === 'shock') { el.textContent = "OH NO! CHECK THE LOG!"; return; }
+  if (mood === 'wake') { el.textContent = "HUH?! I'M UP!"; return; }
+  if (mood === 'sleep') { el.textContent = "Zzz..."; return; }
+  if (mood === 'sleepy' && st !== 'countdown') { el.textContent = "PAUSED. WAKE ME UP!"; return; }
   if (st === 'running') {
     el.textContent = (p.frames_left > 0) ? `${p.frames_left} FRAMES LEFT!` : RUN_QUOTES[mascotQuoteIdx % RUN_QUOTES.length];
   } else if (st === 'countdown') {
@@ -1172,16 +1232,19 @@ function updateMascotBubble(poked = false) {
     const st = appState.status || 'idle';
     const isRun = st === 'running';
     const isDone = st === 'idle' && (appState.progress && appState.progress.percent >= 100);
-    const pokeLeft = Math.max(0, mascotPokeUntil - now);
+    const mood = mascotMood(now);
+    const pokeLeft = mood === 'poke' ? Math.max(0, mascotPokeUntil - now) : 0;
     const isPoked = pokeLeft > 0;
 
     // hop only on poke (a small arc), otherwise the whole body stays planted
     const hop = isPoked ? -Math.round(Math.sin((1 - pokeLeft / 750) * Math.PI) * 3) : 0;
     // breathing: head + shoulders up by 1 px (slow when idle, quicker while rendering / done)
-    const breathPeriod = isRun ? 0.9 : isDone ? 0.7 : 2.4;
+    const breathPeriod = mood === 'sleep' ? 3.8 : mood === 'shock' ? 0.35 : isRun ? 0.9 : isDone ? 0.7 : 2.4;
     const breath = (t % breathPeriod) < breathPeriod / 2 ? 0 : -1;
 
-    const ox = 4, oy = 4 + hop;
+    // a fright makes her shake for a moment; being annoyed makes her tremble
+    const shake = (mood === 'shock' && mascotShockUntil - now > 5200) || mood === 'annoyed' ? (frame % 2 ? 1 : -1) : 0;
+    const ox = 4 + shake, oy = 4 + hop;
 
     // ground shadow (shrinks while she is in the air)
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -1189,7 +1252,13 @@ function updateMascotBubble(poked = false) {
     ctx.fillRect(ox + 8 + sh, 4 + MASCOT_H - 2, MASCOT_W - 12 - sh * 2, 3);
 
     const blinking = !isPoked && (t % 4.2) > 4.05;
-    const eyes = isPoked ? EYE_WINK : blinking ? EYE_BLINK : null;
+    const eyes = mood === 'annoyed' ? FACE_ANNOYED
+      : (mood === 'shock' || mood === 'wake') ? FACE_SHOCK
+      : isPoked ? EYE_WINK
+      : (mood === 'cheer' || mood === 'happy') ? FACE_HAPPY
+      : mood === 'sleep' ? FACE_SLEEP
+      : mood === 'sleepy' ? FACE_HALF
+      : blinking ? EYE_BLINK : null;
     // ahoge: only the tip sways, -1 / 0 / +1 / 0
     const swayStep = Math.floor(t / (isRun ? 0.18 : 0.45)) % 4;
     const sway = [0, 1, 0, -1][swayStep];
@@ -1232,7 +1301,32 @@ function updateMascotBubble(poked = false) {
       }
     }
 
-    if (now > nextBubble && !isPoked) { updateMascotBubble(false); nextBubble = now + 1600; }
+    // little extras next to her head (the free corner right of the ahoge)
+    const px = (x, y, w = 1, h = 1) => ctx.fillRect(ox + x, oy + y, w, h);
+    if (mood === 'sleep' || (mood === 'sleepy' && st !== 'countdown')) {           // z z z drifting up
+      for (let i = 0; i < 3; i++) {
+        const ph = ((t * 0.45) + i / 3) % 1;
+        ctx.fillStyle = `rgba(159,208,255,${(1 - ph).toFixed(2)})`;
+        const zx = 32 + Math.round(ph * 6), zy = 7 - Math.round(ph * 8);
+        px(zx, zy, 3, 1); px(zx + 1, zy + 1); px(zx, zy + 2, 3, 1);
+      }
+    }
+    if (mood === 'shock') {
+      if ((t * 5) % 1 < 0.6) { ctx.fillStyle = '#ff4d4d'; px(33, 1, 2, 5); px(33, 7, 2, 2); }   // !
+      const drop = Math.floor((t * 6) % 5);                                                       // a sweat drop running down
+      ctx.fillStyle = '#6ec6ff'; px(7, 11 + drop); px(6, 12 + drop, 3, 2); px(7, 14 + drop);
+    }
+    if (mood === 'annoyed') {                                                                     // anger mark
+      ctx.fillStyle = (t * 6) % 1 < 0.5 ? '#ff4d4d' : '#ff8a8a';
+      px(33, 1, 2, 1); px(36, 1, 2, 1); px(34, 2, 1, 2); px(36, 2, 1, 2); px(33, 4, 2, 1); px(36, 4, 2, 1);
+    }
+    if (mood === 'cheer' || mood === 'happy') {                                                   // twinkles
+      const tw = Math.floor(t * 6) % 2;
+      ctx.fillStyle = '#ffe27a';
+      [[33, 3], [5, 9]].forEach(([x, y], i) => { if ((tw + i) % 2) { px(x, y - 1); px(x - 1, y, 3, 1); px(x, y + 1); } else px(x, y); });
+    }
+
+    if (now > nextBubble && !isPoked) { updateMascotBubble(false); nextBubble = now + (mood === 'run' || mood === 'idle' || mood === 'done' ? 1600 : 400); }
   }
   requestAnimationFrame(drawMascot);
 })();
@@ -1339,6 +1433,7 @@ function renderState(st) {
   appState = st;
   syncUiFromServer(st);
   renderTg(st);
+  mascotOnState(st);
   const exeEl = document.getElementById('blenderExe');
   if (document.activeElement !== exeEl) exeEl.value = st.blender_exe || '';
   renderBlenderPick(st);
