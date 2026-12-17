@@ -1343,9 +1343,9 @@ def _raw_call_to_job(call, notes):
                 notes.append(f"-j {a['j']} without -s / -e: STEP is not used in SCENE DEFAULT - switch MODE to CUSTOM RANGE and set STEP")
         else:
             if a["s"] is None or a["e"] is None:
-                notes.append("only one of -s / -e was given - check START / END")
-            f.update(render_mode="anim", frame_start=a["s"] if a["s"] is not None else 1,
-                     frame_end=a["e"] if a["e"] is not None else (a["s"] or 1), frame_step=a["j"])
+                raise ValueError("only -s or only -e was given: Blender renders to / from the scene's own "
+                                 "end, which the tool can't know - give both, or keep it as RAW")
+            f.update(render_mode="anim", frame_start=a["s"], frame_end=a["e"], frame_step=a["j"])
             f["keep_range"] = True
     elif len(acts) == 1 and acts[0]["s"] is None and acts[0]["e"] is None:
         lines = ["import bpy"]
