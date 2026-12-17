@@ -4,6 +4,7 @@ Inspired by ilisho/blender-cmd-rendering-cheatsheet
 v0.9.3: RAW range reading covers more cases: -s without -e (start from the command, end from the
         .blend), and the probe also fires at LAUNCH for a command saved before the update, filling
         the running bar as soon as the file is read. CONVERT TO JOB still refuses half ranges.
+        A remembered range is dropped when the command or the .blend file changes.
 v0.9.2: progress bar text no longer wraps out of sight (long RAW status is now "TOTAL ?" with the
         explanation in its tooltip; the text clips with ... instead of spilling into the stats row).
         When the total is unknown the bar fills with the CURRENT frame's sample progress instead of

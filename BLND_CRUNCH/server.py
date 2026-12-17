@@ -1506,6 +1506,7 @@ def raw_range_probe(job_id):
         if job_id in _RAW_PROBING:
             return
         _RAW_PROBING.add(job_id)
+    text = None
     try:
         with STATE_LOCK:
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
@@ -1562,18 +1563,32 @@ def raw_range_probe(job_id):
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
             if not job or job.get("render_mode") != "raw" or (job.get("raw_cmd") or "") != text:
                 return                          # the command changed while we were reading
-            job["raw_range"] = {"start": fs, "end": fe, "total": total}
+            files = {}
+            for bp, _sc in seen:
+                try:
+                    files[bp] = os.path.getmtime(bp)
+                except OSError:
+                    pass
+            job["raw_range"] = {"start": fs, "end": fe, "total": total, "files": files}
             job["raw_range_cmd"] = text
             if STATE.get("active_job_id") == job_id and STATE.get("status") == "running":
                 p = STATE["progress"]
                 if not p.get("frames_total"):   # it is rendering right now with TOTAL ? -> fill the real total in
                     p["frame_start"], p["frame_end"], p["frames_total"] = fs, fe, total
+                    done = min(total, int(p.get("frames_done") or 0))      # show the % at once, not on the next Blender line
+                    p["frames_left"] = max(0, total - done)
+                    p["percent"] = min(100.0, done / max(1, total) * 100.0)
         push_log(f"[RAW] frame range from the .blend: {fs}-{fe} ({total} frames)", "ok")
         save_config()
         push_state()
     finally:
         with STATE_LOCK:
             _RAW_PROBING.discard(job_id)
+            job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
+            again = bool(text is not None and job and job.get("render_mode") == "raw" and (job.get("raw_cmd") or "").strip()
+                         and (job.get("raw_cmd") or "") != text and job.get("raw_range_cmd") != job.get("raw_cmd"))
+        if again:      # the command was edited while this probe ran: read again for the new text
+            threading.Thread(target=raw_range_probe, args=(job_id,), daemon=True).start()
 
 
 def new_job_fields(blend_path):
@@ -1888,6 +1903,14 @@ def render_worker():
             continue
         # outside the lock: it reads the command and may touch the disk (checking paths can be slow)
         raw_info = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps") if is_raw else None
+        rr_ok = False
+        if is_raw and not raw_info[2]:
+            rr = job.get("raw_range") or {}
+            if rr and job.get("raw_range_cmd") == (job.get("raw_cmd") or ""):
+                try:
+                    rr_ok = all(abs(os.path.getmtime(bp) - mt) < 2 for bp, mt in (rr.get("files") or {}).items())
+                except OSError:
+                    rr_ok = False
         with STATE_LOCK:
             resume_at = job.get("resume_at") if job.get("status") == "paused" else None
             if resume_at is None:
@@ -1907,7 +1930,7 @@ def render_worker():
                 f_start, f_end, total_frames = raw_info
                 f_step = 1
                 rr = job.get("raw_range")
-                if not total_frames and rr and job.get("raw_range_cmd") == (job.get("raw_cmd") or ""):
+                if not total_frames and rr_ok and rr and job.get("raw_range_cmd") == (job.get("raw_cmd") or ""):
                     f_start, f_end, total_frames = rr["start"], rr["end"], rr["total"]
                 elif not total_frames and (job.get("raw_cmd") or "").strip():
                     # old config / tool updated after the paste: ask the .blend now, in the background;
