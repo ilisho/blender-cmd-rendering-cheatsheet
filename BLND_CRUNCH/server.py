@@ -1318,7 +1318,7 @@ def _raw_blender_call(argv, cwd, notes):
     return {"fields": f, "actions": actions, "exe": exe}
 
 
-def _raw_call_to_job(call, notes):
+def _raw_call_to_job(call, notes, half_open=False):
     f = dict(call["fields"])
     acts = call["actions"]
     out = f.pop("_out", None)
@@ -1343,6 +1343,10 @@ def _raw_call_to_job(call, notes):
                 notes.append(f"-j {a['j']} without -s / -e: STEP is not used in SCENE DEFAULT - switch MODE to CUSTOM RANGE and set STEP")
         else:
             if a["s"] is None or a["e"] is None:
+                if half_open:      # progress probe: the missing end comes from the .blend
+                    f["render_mode"] = "scene"
+                    f["_half"] = {"s": a["s"], "e": a["e"], "j": a["j"]}
+                    return f
                 raise ValueError("only -s or only -e was given: Blender renders to / from the scene's own "
                                  "end, which the tool can't know - give both, or keep it as RAW")
             f.update(render_mode="anim", frame_start=a["s"], frame_end=a["e"], frame_step=a["j"])
@@ -1368,8 +1372,9 @@ def _raw_call_to_job(call, notes):
     return f
 
 
-def parse_raw_command(text, shell):
-    """-> {"ok", "jobs": [fields], "notes": [...], "skipped": [...], "error"}"""
+def parse_raw_command(text, shell, half_open=False):
+    """-> {"ok", "jobs": [fields], "notes": [...], "skipped": [...], "error"}
+    half_open=True is only for the progress probe: -s without -e stays a scene job with _half bounds."""
     vars_, cwd, calls, notes, skipped, cwd_stack = {}, None, [], [], [], []
     heres, written = [], {}          # PowerShell here-strings (@' ... '@) and the files the command writes from them
     show = lambda x: re.sub(r"\x02HS\d+\x02", "@' ... '@", x)
@@ -1463,7 +1468,7 @@ def parse_raw_command(text, shell):
             notes.append(f"not a Blender call, NOT converted: {st[:60]}")
         if not calls:
             raise ValueError("no Blender call found in this command")
-        jobs = [_raw_call_to_job(c, notes) for c in calls]
+        jobs = [_raw_call_to_job(c, notes, half_open) for c in calls]
         exes = {c["exe"] for c in calls}
         cur = resolve_exe(STATE.get("blender_exe", ""))
         for e in exes:
@@ -1508,7 +1513,7 @@ def raw_range_probe(job_id):
                 return
             text, shell = job.get("raw_cmd") or "", job.get("raw_shell") or "ps"
             exe = resolve_exe(STATE.get("blender_exe", ""))
-        res = parse_raw_command(text, shell)
+        res = parse_raw_command(text, shell, half_open=True)
         if not res.get("ok") or not res["jobs"]:
             return
         starts, ends, total, need = [], [], 0, []
@@ -1547,7 +1552,11 @@ def raw_range_probe(job_id):
                     return
                 seen[key] = (int(m.group(1)), int(m.group(2)), max(1, int(m.group(3))))
             s0, e0, j0 = seen[key]
-            starts.append(s0); ends.append(e0); total += max(1, ((e0 - s0) // j0) + 1)
+            h = jf.get("_half") or {}
+            s1 = h["s"] if h.get("s") is not None else s0
+            e1 = h["e"] if h.get("e") is not None else e0
+            j1 = h["j"] if h.get("j") and h["j"] > 1 else j0
+            starts.append(s1); ends.append(e1); total += max(1, ((e1 - s1) // max(1, j1)) + 1)
         fs, fe = min(starts), max(ends)
         with STATE_LOCK:
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
@@ -1900,6 +1909,10 @@ def render_worker():
                 rr = job.get("raw_range")
                 if not total_frames and rr and job.get("raw_range_cmd") == (job.get("raw_cmd") or ""):
                     f_start, f_end, total_frames = rr["start"], rr["end"], rr["total"]
+                elif not total_frames and (job.get("raw_cmd") or "").strip():
+                    # old config / tool updated after the paste: ask the .blend now, in the background;
+                    # the totals drop into the running bar as soon as they are known
+                    threading.Thread(target=raw_range_probe, args=(job_id,), daemon=True).start()
             has_stages = bool(job_stages(job)) and not is_raw and not job.get("lock")
             if has_stages:
                 f_start, f_end, total_frames = stage_info(job)
