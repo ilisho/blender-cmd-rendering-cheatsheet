@@ -791,19 +791,27 @@
       return [cx + x3 * scale * p, cy + y3 * scale * p];
     });
 
-    // CRUNCH mark in the middle of the cube: a "C" with three strokes coming out of it
+    // CRUNCH mark in the middle of the cube: a "C" with three strokes coming out of it.
+    // It rocks a little, and the strokes stretch one after another like a wave.
     const mx = cx, my = cy + 6, mr = 8;
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(Math.sin(t * 1.1) * 0.14);
     ctx.strokeStyle = '#ff9a2e';
+    ctx.shadowColor = 'rgba(255,154,46,0.9)';
+    ctx.shadowBlur = 4 + Math.sin(t * 2.2) * 3;
     ctx.lineCap = 'round';
     ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(mx, my, mr, 0.7, Math.PI * 2 - 0.7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, mr, 0.7, Math.PI * 2 - 0.7); ctx.stroke();
     ctx.lineWidth = 3.6;
     ctx.beginPath();
-    [[90, 11], [122, 10], [154, 9]].forEach(([deg, len]) => {
+    [[90, 11], [122, 10], [154, 9]].forEach(([deg, len], i) => {
       const c = Math.cos(deg * Math.PI / 180), s2 = -Math.sin(deg * Math.PI / 180);
-      ctx.moveTo(mx + c * mr, my + s2 * mr); ctx.lineTo(mx + c * (mr + len), my + s2 * (mr + len));
+      const l = len + Math.sin(t * 3.2 - i * 1.1) * 2.5;
+      ctx.moveTo(c * mr, s2 * mr); ctx.lineTo(c * (mr + l), s2 * (mr + l));
     });
     ctx.stroke();
+    ctx.restore();
     ctx.lineCap = 'butt';
 
     ctx.strokeStyle = '#4ea3ff';
