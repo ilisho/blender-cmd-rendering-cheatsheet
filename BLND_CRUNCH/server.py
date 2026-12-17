@@ -1927,7 +1927,7 @@ def render_worker():
             push_log(f"[ERROR] .blend file not found: {job['blend_path']}", "err")
             push_state()
             tg_err += 1
-            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}: the .blend file was not found.")
+            tg_send(f"{tg_pc()}: render FAILED - {tg_job_label(job, job_index, job_count)}: the .blend file was not found.")
             continue
         # outside the lock: it reads the command and may touch the disk (checking paths can be slow)
         raw_info = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps") if is_raw else None
@@ -1989,7 +1989,7 @@ def render_worker():
             with STATE_LOCK:
                 job["status"] = "error"
             tg_err += 1
-            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}: the command box is empty.")
+            tg_send(f"{tg_pc()}: render FAILED - {tg_job_label(job, job_index, job_count)}: the command box is empty.")
             continue
         resume_from = int(resume_at) if (resume_at is not None and not is_single) else None
         if resume_from is not None:
@@ -2152,7 +2152,7 @@ def render_worker():
                         if hit and p["percent"] < 100:
                             tg_marks.difference_update(hit)
                             eta = f", about {tg_dur(p['eta_sec'])} left" if (p.get("eta_sec") or 0) >= 60 else ""
-                            tg_msg = f"{PC_NAME}: {{name}} is {max(hit)}% done - {p['frames_done']}/{p['frames_total']} frames{eta}."
+                            tg_msg = f"{tg_pc()}: {{name}} is {max(hit)}% done - {p['frames_done']}/{p['frames_total']} frames{eta}."
                 if tg_msg:
                     tg_send(tg_msg.replace("{name}", tg_job_label(job, job_index, job_count)))
                 push_state(force=important)
@@ -2232,7 +2232,7 @@ def render_worker():
             tg_frames += int(p.get("frames_rendered") or 0)
         elif tg_final == "error":
             tg_err += 1
-            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}"
+            tg_send(f"{tg_pc()}: render FAILED - {tg_job_label(job, job_index, job_count)}"
                     + (f" at frame {p.get('current_frame')}" if p.get("current_frame") is not None else "") + ".")
         if success:
             push_log(f"[DONE] {job['name']} :: {p['frames_rendered']} rendered, {p['frames_skipped']} skipped, {int(p['elapsed_sec'])}s", "ok")
@@ -2250,7 +2250,7 @@ def render_worker():
         push_log(">>> ALL QUEUED RENDER JOBS FINISHED <<<", "ok")
         if tg_done or tg_err:
             after = {"sleep": f" The PC goes to sleep in {post_delay}s.", "shutdown": f" The PC shuts down in {post_delay}s."}.get(post_action, "")
-            tg_send(f"{PC_NAME}: render queue finished - {tg_done} job(s) done"
+            tg_send(f"{tg_pc()}: render queue finished - {tg_done} job(s) done"
                     + (f", {tg_err} FAILED" if tg_err else "") + f", {tg_frames} frames rendered, {tg_dur(time.time() - tg_t0)}.{after}")
         if post_action in ("sleep", "shutdown"):
             with STATE_LOCK:
@@ -2307,6 +2307,12 @@ def clean_tg(d, base=None):
     for k in ("enabled", "progress", "names"):
         if isinstance(d.get(k), bool):
             out[k] = d[k]
+    if isinstance(d.get("nick"), str):                # the user's own name for this PC, used in the messages
+        nick = re.sub(r"[^\w .\-]", "", d["nick"]).strip()[:40]
+        if nick:
+            out["nick"] = nick
+        else:
+            out.pop("nick", None)
     if isinstance(d.get("chat_name"), str):
         out["chat_name"] = re.sub(r"[^\w @.\-]", "", d["chat_name"])[:60]
     if not out.get("chat_id"):
@@ -2314,12 +2320,18 @@ def clean_tg(d, base=None):
     return out
 
 
+def tg_pc():
+    """How this PC is called in the messages: the user's nickname for it, else the Windows computer name."""
+    return (STATE.get("tg") or {}).get("nick") or PC_NAME
+
+
 def tg_public():
     """What the page may know: never the key itself. Call under STATE_LOCK."""
     t = STATE.get("tg", {})
     return {"has_token": bool(t.get("token")), "connected": bool(t.get("token") and t.get("chat_id")),
             "enabled": bool(t.get("enabled")), "progress": t.get("progress", True), "names": t.get("names", True),
-            "who": t.get("chat_name", ""), "last": STATE.get("tg_last", "")}
+            "who": t.get("chat_name", ""), "last": STATE.get("tg_last", ""),
+            "nick": t.get("nick", ""), "pc": PC_NAME}
 
 
 def _tg_call(token, method, params, timeout=12):
@@ -2386,7 +2398,7 @@ def tg_connect():
         STATE["tg"] = clean_tg({"chat_id": chat["id"], "enabled": True, "chat_name": who}, STATE.get("tg", {}))
         who = STATE["tg"].get("chat_name") or "your chat"
     save_config()
-    r = _tg_call(token, "sendMessage", {"chat_id": chat["id"], "text": f"BLND//CRUNCH on {PC_NAME} is connected. You will get a message here when a render queue finishes or fails."})
+    r = _tg_call(token, "sendMessage", {"chat_id": chat["id"], "text": f"BLND//CRUNCH on {tg_pc()} is connected. You will get a message here when a render queue finishes or fails."})
     if not r.get("ok"):
         return {"ok": False, "bot": bot, "msg": "Found your chat, but the test message failed: " + str(r.get("description", "?"))[:120]}
     _tg_note("connected")
@@ -2805,7 +2817,7 @@ class Handler(BaseHTTPRequestHandler):
                     STATE["tg"] = {}
                     STATE["tg_last"] = ""
                 else:
-                    STATE["tg"] = clean_tg({k: body[k] for k in ("token", "enabled", "progress", "names") if k in body}, STATE.get("tg", {}))
+                    STATE["tg"] = clean_tg({k: body[k] for k in ("token", "enabled", "progress", "names", "nick") if k in body}, STATE.get("tg", {}))
                 bad = isinstance(body.get("token"), str) and body["token"].strip() and not TG_TOKEN_RE.match(body["token"].strip())
             save_config()
             push_state()
@@ -2819,7 +2831,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/tg/test":
-            ok = tg_send(f"Test from BLND//CRUNCH on {PC_NAME}: notifications work.", force=True)
+            ok = tg_send(f"Test from BLND//CRUNCH on {tg_pc()}: notifications work.", force=True)
             self._send_json({"ok": ok, "msg": "" if ok else "Not connected yet: press CONNECT first (after pressing START in your bot)."})
             return
 

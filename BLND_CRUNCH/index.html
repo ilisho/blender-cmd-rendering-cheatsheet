@@ -698,6 +698,10 @@
         <label class="field-grp" style="cursor:pointer;"><input type="checkbox" id="tgProgress" onchange="tgSaveOpts()" /> <span>Also send progress at 25% / 50% / 75% of each job</span></label>
         <label class="field-grp" style="cursor:pointer;"><input type="checkbox" id="tgNames" onchange="tgSaveOpts()" /> <span>Put the job / file name in the message (off = just "job 2/5")</span></label>
       </div>
+      <div class="field-grp" style="margin-top: 12px;">
+        <span class="field-lbl">THIS PC IS CALLED:</span>
+        <input type="text" id="tgNick" style="flex:1; min-width: 0;" maxlength="40" spellcheck="false" onchange="tgSaveOpts()" />
+      </div>
       <div id="tgStatus" style="margin-top: 12px; color: var(--orange-hi); min-height: 1.4em;"></div>
     </div>
     <div class="modal-btns">
@@ -844,6 +848,8 @@ function renderTg(st) {
   }
   const set = (id, v) => { const e = document.getElementById(id); if (e && document.activeElement !== e) e.checked = !!v; };
   set('tgEnabled', t.enabled); set('tgProgress', t.progress); set('tgNames', t.names);
+  const nk = document.getElementById('tgNick');
+  if (nk && document.activeElement !== nk) { nk.value = t.nick || ''; nk.placeholder = (t.pc || 'PC') + '  (Windows name - type your own, e.g. Mother Machine)'; }
   const tok = document.getElementById('tgToken');
   if (tok && document.activeElement !== tok && !tok.value) tok.placeholder = t.has_token ? 'a key is saved on this PC (paste a new one to replace it)' : 'paste the key from @BotFather';
   const s = document.getElementById('tgStatus');
@@ -866,7 +872,7 @@ async function tgConnect() {
   tgSay(r.msg || (r.ok ? 'Connected.' : 'Could not connect.'));
 }
 async function tgSaveOpts() {
-  await api('/api/tg/save', { enabled: document.getElementById('tgEnabled').checked, progress: document.getElementById('tgProgress').checked, names: document.getElementById('tgNames').checked });
+  await api('/api/tg/save', { enabled: document.getElementById('tgEnabled').checked, progress: document.getElementById('tgProgress').checked, names: document.getElementById('tgNames').checked, nick: document.getElementById('tgNick').value });
 }
 async function tgTest() { const r = await api('/api/tg/test', {}); tgSay(r.ok ? 'Test message sent - check your phone.' : (r.msg || 'Not sent.')); }
 async function tgForget() { await api('/api/tg/save', { forget: true }); document.getElementById('tgToken').value = ''; tgSay('Key removed from this PC.'); }

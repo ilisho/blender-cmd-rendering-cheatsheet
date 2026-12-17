@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.9.9 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.10 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.10: TELEGRAM: you can give each PC your own name for the messages (THIS PC IS CALLED), so the
+         Windows computer name is not sent and you see at once which machine is writing.
 v0.9.9: New BLND_CRUNCH mark: a "C" with three strokes coming out of it (hair clip, header, icon).
 v0.9.8: BLND-CHAN got moods: happy eyes when a frame is saved and when the queue is done, a fright
         (wide eyes, sweat drop, !) when a job fails, heavy eyelids while paused, she dozes off after
