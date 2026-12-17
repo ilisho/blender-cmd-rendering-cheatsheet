@@ -873,6 +873,27 @@ function syncUiFromServer(st) {
   let ls = null;
   try { ls = localStorage.getItem('crunch_ui_zoom'); } catch (e) {}
   if (!ls && st.ui.zoom && st.ui.zoom !== uiScale) { uiScale = st.ui.zoom; applyUiZoom(); }
+  restoreUiWindow(st.ui);
+}
+// Edge does not always open the window at exactly the remembered size / place (Windows scaling, window borders,
+// an Edge that is already running). So: measure the real window right after start and nudge it until it matches.
+let uiRestoring = false;
+function restoreUiWindow(u) {
+  if (!u || u.max || !u.w || !u.h) return;
+  uiRestoring = true;
+  let reqW = u.w, reqH = u.h, tries = 0;
+  const step = () => {
+    const dw = u.w - window.outerWidth, dh = u.h - window.outerHeight;
+    const moved = u.x != null && u.y != null && (Math.abs(u.x - window.screenX) > 2 || Math.abs(u.y - window.screenY) > 2);
+    if (tries >= 4 || (Math.abs(dw) <= 1 && Math.abs(dh) <= 1 && !moved)) { setTimeout(() => { uiRestoring = false; }, 1200); return; }
+    if (tries > 0 && window.outerWidth > 50 && window.outerHeight > 50) {      // the last request came out off: scale the request by the miss
+      reqW = Math.round(reqW * u.w / window.outerWidth); reqH = Math.round(reqH * u.h / window.outerHeight);
+    }
+    tries++;
+    try { if (moved) window.moveTo(u.x, u.y); window.resizeTo(reqW, reqH); } catch (e) {}
+    setTimeout(step, 300);
+  };
+  setTimeout(step, 150);
 }
 // Window size and place: remembered, so the tool opens next time the way you left it.
 function uiWindowInfo() {
@@ -882,9 +903,11 @@ function uiWindowInfo() {
 let uiWinTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(uiWinTimer);
-  uiWinTimer = setTimeout(() => api('/api/ui', uiWindowInfo()).catch(() => {}), 700);
+  if (uiRestoring) return;      // our own nudging at start-up is not "the user resized the window"
+  uiWinTimer = setTimeout(() => { if (!uiRestoring) api('/api/ui', uiWindowInfo()).catch(() => {}); }, 700);
 });
 window.addEventListener('pagehide', () => {      // closing: also catches a window that was only moved
+  if (uiRestoring) return;
   try {
     fetch('/api/ui', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Crunch-Token': CRUNCH_TOKEN }, body: JSON.stringify(uiWindowInfo()) });
   } catch (e) {}
