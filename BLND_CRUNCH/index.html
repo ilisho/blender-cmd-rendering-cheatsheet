@@ -1127,6 +1127,20 @@ function clearConsole() {
 }
 
 let lastQueueSig = null;
+// Typing in a field and then clicking a button of the same card: the field saves on mouse-down, the server
+// answers at once and the card used to be rebuilt before mouse-up, so the click was lost. Wait for mouse-up.
+let listMouseDown = false;
+function listMouseEnd() {
+  if (!listMouseDown) return;
+  listMouseDown = false;
+  setTimeout(() => { if (appState) renderState(appState); }, 60);
+}
+document.addEventListener('mousedown', ev => {
+  const l = document.getElementById('queueList');
+  listMouseDown = !!(l && l.contains(ev.target) && ev.target.closest('button'));
+}, true);
+['mouseup', 'dragend'].forEach(t => document.addEventListener(t, listMouseEnd, true));
+window.addEventListener('blur', listMouseEnd);
 let progAnchor = { at: 0, running: false };
 
 function renderProgress() {
@@ -1211,6 +1225,7 @@ function renderState(st) {
     return;
   }
 
+  if (listMouseDown) return;   // a click on a card is in progress: rebuilding now would swallow it (rebuilt on mouse-up)
   const ae = document.activeElement;
   if (ae && list.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) {
     return;   // don't yank the field the user is typing in; we'll rebuild on the next change
@@ -1370,13 +1385,13 @@ function framesPreview(a, b, st) {
 function rawShellGuess(cmd, sh) {
   const t = String(cmd || '');
   if (!t.trim()) return null;
-  const pick = list => { for (const re of list) { const m = t.match(re); if (m) return m[0].trim().slice(0, 24); } return null; };
+  const pick = list => { for (const re of list) { const m = t.match(re); if (m) return m[0].trim().replace(/^[;(="]/, '').slice(0, 24); } return null; };
   if (sh === 'cmd') {
     const hit = pick([/^\s*&\s*[{"']/m, /\b(Write-Host|Write-Output|Test-Path|Set-Location|Start-Sleep|Join-Path|Get-ChildItem|ForEach-Object|Tee-Object|Out-Null)\b/i,
-                      /\$env:\w+/i, /(^|[\s;(=])\$[A-Za-z_]\w*/m, /`[ \t]*$/m]);
+                      /\$env:\w+/i, /(^|[\s;(="])\$[A-Za-z_]\w*/m, /`[ \t]*$/m]);
     return hit ? { to: 'ps', hit } : null;
   }
-  const hit = pick([/^\s*@?echo\s+off\b/mi, /%~[a-z]*\d/i, /%[A-Za-z_]\w*%/, /^\s*set\s+"?\w+=/mi, /^\s*(setlocal|endlocal|goto|rem)\b/mi,
+  const hit = pick([/^\s*@?echo\s+off\b/mi, /%~[a-z]*\d/i, /(?<!['\w])%[A-Za-z_]\w*%/, /^\s*set\s+"?\w+=/mi, /^\s*(setlocal|endlocal|goto|rem)\b/mi,
                     /^\s*if\s+(not\s+)?exist\b/mi, /\^[ \t]*$/m]);
   return hit ? { to: 'cmd', hit } : null;
 }
