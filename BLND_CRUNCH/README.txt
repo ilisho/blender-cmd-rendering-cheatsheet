@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.9.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.2 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.2: progress bar text no longer wraps out of sight (long RAW status is now "TOTAL ?" with the
+        explanation in its tooltip; the text clips with ... instead of spilling into the stats row).
 v0.9.1: fixes on top of the first 0.9.0 build: RAW progress bar is honest (real totals from the
         command, TOTAL UNKNOWN instead of a fake 1 frame / 100%, overlapping ranges, live SMP a/b
         and TILE x/y in the bar), tiled renders no longer confuse the frame %, shell hint (PS text
