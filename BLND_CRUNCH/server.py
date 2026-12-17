@@ -18,6 +18,8 @@ import socket
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+import urllib.parse
+import urllib.error
 
 # Per-run secret: only the app's own window (and its helpers) know it, so other web pages
 # open in the browser cannot send commands to this local server.
@@ -217,6 +219,7 @@ def save_config():
                 "queue": STATE["queue"],
                 "known_dirs": STATE.get("known_dirs", [])[-40:],
                 "ui": STATE.get("ui", {}),
+                "tg": STATE.get("tg", {}),
             }, indent=2, ensure_ascii=False)
         with SAVE_LOCK:
             tmp = CONFIG_PATH + ".tmp"
@@ -248,6 +251,7 @@ def load_config():
         if isinstance(data.get("known_dirs"), list):
             STATE["known_dirs"] = [d for d in data["known_dirs"] if isinstance(d, str)]
         STATE["ui"] = clean_ui(data.get("ui"))
+        STATE["tg"] = clean_tg(data.get("tg"))
         if isinstance(data.get("queue"), list):
             for j in data["queue"]:
                 if j.get("status") == "running" and j.get("resume_at") is not None:
@@ -418,6 +422,7 @@ def state_snapshot(now=None):
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
             "ui": dict(STATE.get("ui", {})),
+            "tg": tg_public(),
             "progress": STATE["progress"],
             "server_time": now,
         }
@@ -1903,6 +1908,7 @@ def render_worker():
         push_log("[WARN] No enabled jobs in queue to render! (press RESET on done jobs to render them again)", "warn")
 
     attempted = set()
+    tg_t0, tg_done, tg_err, tg_frames = time.time(), 0, 0, 0
     job_index = 0
     while not ABORT_FLAG and not PAUSE_FLAG:
         with STATE_LOCK:
@@ -1961,6 +1967,7 @@ def render_worker():
                 f_start, f_end, total_frames = stage_info(job)
                 f_step = 1
                 is_scene = is_single = False
+            tg_marks = {25, 50, 75}          # Telegram progress messages for this job
             STATE["progress"] = new_progress(f_start, f_end, total_frames)
             STATE["progress"]["job_index"] = job_index
             STATE["progress"]["job_count"] = job_count
@@ -2135,6 +2142,15 @@ def render_worker():
                         important = True
 
                     recalc_progress(p, done_set, render_times, job_start_ts)
+                    tg_msg = None
+                    if important and tg_marks and p["frames_total"] >= 8 and STATE.get("tg", {}).get("progress", True):
+                        hit = [m for m in tg_marks if p["percent"] >= m]
+                        if hit and p["percent"] < 100:
+                            tg_marks.difference_update(hit)
+                            eta = f", about {tg_dur(p['eta_sec'])} left" if (p.get("eta_sec") or 0) >= 60 else ""
+                            tg_msg = f"{PC_NAME}: {{name}} is {max(hit)}% done - {p['frames_done']}/{p['frames_total']} frames{eta}."
+                if tg_msg:
+                    tg_send(tg_msg.replace("{name}", tg_job_label(job, job_index, job_count)))
                 push_state(force=important)
                 if important:
                     save_config()   # frame finished -> position is on disk
@@ -2206,6 +2222,14 @@ def render_worker():
             else:
                 job["status"] = "error"
             STATE["active_job_id"] = None
+            tg_final = job["status"]
+        if tg_final == "done":
+            tg_done += 1
+            tg_frames += int(p.get("frames_rendered") or 0)
+        elif tg_final == "error":
+            tg_err += 1
+            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}"
+                    + (f" at frame {p.get('current_frame')}" if p.get("current_frame") is not None else "") + ".")
         if success:
             push_log(f"[DONE] {job['name']} :: {p['frames_rendered']} rendered, {p['frames_skipped']} skipped, {int(p['elapsed_sec'])}s", "ok")
         save_config()
@@ -2220,6 +2244,10 @@ def render_worker():
         push_log(">>> QUEUE PAUSED :: press LAUNCH RENDER to continue <<<", "warn")
     if not ABORT_FLAG and not PAUSE_FLAG and attempted:
         push_log(">>> ALL QUEUED RENDER JOBS FINISHED <<<", "ok")
+        if tg_done or tg_err:
+            after = {"sleep": " The PC goes to sleep now.", "shutdown": " The PC shuts down now."}.get(post_action, "")
+            tg_send(f"{PC_NAME}: render queue finished - {tg_done} job(s) done"
+                    + (f", {tg_err} FAILED" if tg_err else "") + f", {tg_frames} frames rendered, {tg_dur(time.time() - tg_t0)}.{after}")
         if post_action in ("sleep", "shutdown"):
             with STATE_LOCK:
                 STATE["status"] = "countdown"
@@ -2251,6 +2279,120 @@ def render_worker():
         STATE["status"] = "idle"
         STATE["countdown_sec"] = 0
     push_state()
+
+
+# ================= TELEGRAM NOTIFICATIONS =================
+# The tool only SENDS (render finished / failed / progress). Nothing is opened to the network and Telegram does
+# not have to be installed on this PC. The bot key lives in config.json and is never sent to the page or the log.
+TG_API = "https://api.telegram.org"
+TG_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,60}$")
+PC_NAME = os.environ.get("COMPUTERNAME") or socket.gethostname() or "PC"
+
+
+def clean_tg(d, base=None):
+    out = dict(base or {})
+    if not isinstance(d, dict):
+        return out
+    tok = d.get("token")
+    if isinstance(tok, str) and TG_TOKEN_RE.match(tok.strip()):
+        if tok.strip() != out.get("token"):
+            out.pop("chat_id", None)            # another bot: the chat must be connected again
+        out["token"] = tok.strip()
+    if isinstance(d.get("chat_id"), int) and not isinstance(d.get("chat_id"), bool):
+        out["chat_id"] = d["chat_id"]
+    for k in ("enabled", "progress", "names"):
+        if isinstance(d.get(k), bool):
+            out[k] = d[k]
+    return out
+
+
+def tg_public():
+    """What the page may know: never the key itself. Call under STATE_LOCK."""
+    t = STATE.get("tg", {})
+    return {"has_token": bool(t.get("token")), "connected": bool(t.get("token") and t.get("chat_id")),
+            "enabled": bool(t.get("enabled")), "progress": t.get("progress", True), "names": t.get("names", True),
+            "last": STATE.get("tg_last", "")}
+
+
+def _tg_call(token, method, params, timeout=12):
+    data = urllib.parse.urlencode(params).encode("utf-8")
+    req = urllib.request.Request(f"{TG_API}/bot{token}/{method}", data=data, headers={"User-Agent": "BLND_CRUNCH"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:
+            return {"ok": False, "description": f"HTTP {e.code}"}
+    except Exception as e:
+        return {"ok": False, "description": f"no connection to Telegram ({type(e).__name__})"}
+
+
+def _tg_note(text):
+    with STATE_LOCK:
+        STATE["tg_last"] = f"{time.strftime('%H:%M')} {text}"
+    push_state()
+
+
+def tg_send(text, force=False):
+    """Fire-and-forget message to the connected chat. force=True: also when notifications are switched off (TEST)."""
+    with STATE_LOCK:
+        t = dict(STATE.get("tg", {}))
+    if not t.get("token") or not t.get("chat_id") or not (t.get("enabled") or force):
+        return False
+
+    def work():
+        r = _tg_call(t["token"], "sendMessage", {"chat_id": t["chat_id"], "text": text[:3500], "disable_web_page_preview": "true"})
+        if r.get("ok"):
+            _tg_note("message sent")
+        else:
+            _tg_note("NOT sent: " + str(r.get("description", "?"))[:120])
+            push_log(f"[TELEGRAM] message not sent: {str(r.get('description', '?'))[:120]}", "warn")
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def tg_connect():
+    """Check the key, find the chat of the person who pressed START in the bot, say hello there."""
+    with STATE_LOCK:
+        token = STATE.get("tg", {}).get("token")
+    if not token:
+        return {"ok": False, "msg": "Paste the bot key first."}
+    me = _tg_call(token, "getMe", {})
+    if not me.get("ok"):
+        return {"ok": False, "msg": "Telegram does not accept this key: " + str(me.get("description", "?"))[:120]}
+    bot = "@" + str(me.get("result", {}).get("username", "bot"))
+    up = _tg_call(token, "getUpdates", {"timeout": 0, "limit": 50})
+    chat = None
+    for u in reversed(up.get("result") or []):
+        m = u.get("message") or {}
+        c = m.get("chat") or {}
+        if c.get("type") == "private" and isinstance(c.get("id"), int):
+            chat = c
+            break
+    if not chat:
+        return {"ok": False, "bot": bot, "msg": f"The key is fine ({bot}). Now open {bot} in Telegram on your phone, press START (or send it any message) and press CONNECT again."}
+    with STATE_LOCK:
+        STATE["tg"] = clean_tg({"chat_id": chat["id"], "enabled": True}, STATE.get("tg", {}))
+    save_config()
+    r = _tg_call(token, "sendMessage", {"chat_id": chat["id"], "text": f"BLND//CRUNCH on {PC_NAME} is connected. You will get a message here when a render queue finishes or fails."})
+    if not r.get("ok"):
+        return {"ok": False, "bot": bot, "msg": "Found your chat, but the test message failed: " + str(r.get("description", "?"))[:120]}
+    _tg_note("connected")
+    return {"ok": True, "bot": bot, "msg": f"Connected to {bot}. Check your phone: the test message is there."}
+
+
+def tg_dur(sec):
+    sec = int(max(0, sec))
+    h, m = sec // 3600, (sec % 3600) // 60
+    return f"{h}h {m:02d}m" if h else (f"{m}m" if m else f"{sec}s")
+
+
+def tg_job_label(job, index, count):
+    with STATE_LOCK:
+        names = STATE.get("tg", {}).get("names", True)
+    return str(job.get("name") or "job") if names else f"job {index}/{count}"
 
 
 def _http_get(url, timeout=10):
@@ -2645,6 +2787,30 @@ class Handler(BaseHTTPRequestHandler):
             save_config()
             push_state()
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/tg/save":
+            with STATE_LOCK:
+                if body.get("forget") is True:
+                    STATE["tg"] = {}
+                    STATE["tg_last"] = ""
+                else:
+                    STATE["tg"] = clean_tg({k: body[k] for k in ("token", "enabled", "progress", "names") if k in body}, STATE.get("tg", {}))
+                bad = isinstance(body.get("token"), str) and body["token"].strip() and not TG_TOKEN_RE.match(body["token"].strip())
+            save_config()
+            push_state()
+            self._send_json({"ok": not bad, "msg": "This does not look like a bot key (it looks like 123456789:AA...)." if bad else ""})
+            return
+
+        if parsed.path == "/api/tg/connect":
+            res = tg_connect()
+            push_state()
+            self._send_json(res)
+            return
+
+        if parsed.path == "/api/tg/test":
+            ok = tg_send(f"Test from BLND//CRUNCH on {PC_NAME}: notifications work.", force=True)
+            self._send_json({"ok": ok, "msg": "" if ok else "Not connected yet: paste the key and press CONNECT."})
             return
 
         if parsed.path == "/api/ui":           # text size / window size and place, remembered for the next launch

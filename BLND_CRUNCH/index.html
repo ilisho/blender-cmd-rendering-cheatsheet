@@ -173,7 +173,7 @@
 
   .btn-sm { padding: 2px 6px; font-size: 10px; }
 
-  input[type="text"], input[type="number"], select {
+  input[type="text"], input[type="number"], input[type="password"], select {
     background: var(--recess);
     color: var(--text);
     border: 1px solid var(--border);
@@ -601,6 +601,7 @@
     <input type="checkbox" id="factoryStartup" onchange="saveSettings()" />
     <span class="field-lbl" style="color:var(--text);">--factory-startup</span>
   </label>
+  <button class="btn btn-sm" id="btnTg" onclick="openTg()" title="Get a Telegram message on your phone when the render queue finishes or fails">&#9993; TELEGRAM: SET UP</button>
 </div>
 
 <!-- MAIN WORKSPACE -->
@@ -674,6 +675,38 @@
 </div>
 
 <div class="toast" id="toast">COPIED!</div>
+<div class="modal-bg" id="tgModal" onclick="if(event.target===this)closeTg()">
+  <div class="modal-box" style="width: min(680px, 92vw);">
+    <div class="modal-title">TELEGRAM NOTIFICATIONS</div>
+    <div class="modal-body" style="white-space: normal; word-break: normal; user-select: text;">
+      <div style="color: var(--muted); line-height: 1.6;">
+        The tool sends you a message when the render queue <b style="color:var(--text)">finishes</b> or a job <b style="color:var(--text)">fails</b>.
+        Telegram is needed only on your phone, not on this PC. Set up once per PC:<br>
+        <b style="color:var(--orange-hi)">1.</b> In Telegram open <b style="color:var(--text)">@BotFather</b>, send <b style="color:var(--text)">/newbot</b>, give it any name. It answers with a key like <span style="color:var(--text)">123456789:AAH...</span><br>
+        <b style="color:var(--orange-hi)">2.</b> Paste the key here and press <b style="color:var(--text)">SAVE KEY</b>.<br>
+        <b style="color:var(--orange-hi)">3.</b> Open your new bot in Telegram and press <b style="color:var(--text)">START</b>.<br>
+        <b style="color:var(--orange-hi)">4.</b> Press <b style="color:var(--text)">CONNECT</b> here. A test message arrives on your phone.
+      </div>
+      <div class="field-grp" style="margin-top: 12px;">
+        <span class="field-lbl">BOT KEY:</span>
+        <input type="password" id="tgToken" style="flex:1; min-width: 0;" autocomplete="off" spellcheck="false" placeholder="paste the key from @BotFather" />
+        <button class="btn btn-sm btn-blue" onclick="tgSaveKey()">SAVE KEY</button>
+        <button class="btn btn-sm btn-blue" onclick="tgConnect()">CONNECT</button>
+      </div>
+      <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 6px;">
+        <label class="field-grp" style="cursor:pointer;"><input type="checkbox" id="tgEnabled" onchange="tgSaveOpts()" /> <span>Send messages (queue finished / job failed)</span></label>
+        <label class="field-grp" style="cursor:pointer;"><input type="checkbox" id="tgProgress" onchange="tgSaveOpts()" /> <span>Also send progress at 25% / 50% / 75% of each job</span></label>
+        <label class="field-grp" style="cursor:pointer;"><input type="checkbox" id="tgNames" onchange="tgSaveOpts()" /> <span>Put the job / file name in the message (off = just "job 2/5")</span></label>
+      </div>
+      <div id="tgStatus" style="margin-top: 12px; color: var(--orange-hi); min-height: 1.4em;"></div>
+    </div>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="tgForget()" title="Remove the key and the connection from this PC">FORGET KEY</button>
+      <button class="btn btn-sm" onclick="tgTest()">SEND TEST</button>
+      <button class="btn btn-sm btn-blue" onclick="closeTg()">CLOSE</button>
+    </div>
+  </div>
+</div>
 <div class="modal-bg" id="rawModal" onclick="if(event.target===this)closeRawModal()">
   <div class="modal-box">
     <div class="modal-title" id="rawModalTitle">CONVERT RAW COMMAND</div>
@@ -776,6 +809,44 @@
   }
   draw();
 })();
+
+// ================= TELEGRAM =================
+// The key is typed here once and kept by the tool on this PC; the page never gets it back.
+function renderTg(st) {
+  const t = (st && st.tg) || {};
+  const b = document.getElementById('btnTg');
+  if (b) {
+    b.innerHTML = '&#9993; TELEGRAM: ' + (!t.connected ? 'SET UP' : t.enabled ? 'ON' : 'OFF');
+    b.classList.toggle('btn-blue', !!(t.connected && t.enabled));
+  }
+  const set = (id, v) => { const e = document.getElementById(id); if (e && document.activeElement !== e) e.checked = !!v; };
+  set('tgEnabled', t.enabled); set('tgProgress', t.progress); set('tgNames', t.names);
+  const tok = document.getElementById('tgToken');
+  if (tok && document.activeElement !== tok && !tok.value) tok.placeholder = t.has_token ? 'a key is saved on this PC (paste a new one to replace it)' : 'paste the key from @BotFather';
+  const s = document.getElementById('tgStatus');
+  if (s && !s.dataset.busy) s.textContent = (t.connected ? 'Connected.' : t.has_token ? 'Key saved. Press START in your bot, then CONNECT.' : 'Not set up yet.') + (t.last ? '  Last: ' + t.last : '');
+}
+function tgSay(msg) { const s = document.getElementById('tgStatus'); s.dataset.busy = '1'; s.textContent = msg; clearTimeout(s._t); s._t = setTimeout(() => { delete s.dataset.busy; renderTg(appState); }, 9000); }
+function openTg() { document.getElementById('tgModal').classList.add('on'); renderTg(appState); }
+function closeTg() { document.getElementById('tgModal').classList.remove('on'); document.getElementById('tgToken').value = ''; }
+async function tgSaveKey() {
+  const el = document.getElementById('tgToken'), v = el.value.trim();
+  if (!v) { tgSay('Paste the key first.'); return false; }
+  const r = await api('/api/tg/save', { token: v });
+  if (r.ok) { el.value = ''; tgSay('Key saved. Now press START in your bot, then CONNECT.'); } else tgSay(r.msg || 'Could not save the key.');
+  return r.ok;
+}
+async function tgConnect() {
+  if (document.getElementById('tgToken').value.trim() && !(await tgSaveKey())) return;
+  tgSay('Asking Telegram...');
+  const r = await api('/api/tg/connect', {});
+  tgSay(r.msg || (r.ok ? 'Connected.' : 'Could not connect.'));
+}
+async function tgSaveOpts() {
+  await api('/api/tg/save', { enabled: document.getElementById('tgEnabled').checked, progress: document.getElementById('tgProgress').checked, names: document.getElementById('tgNames').checked });
+}
+async function tgTest() { const r = await api('/api/tg/test', {}); tgSay(r.ok ? 'Test message sent - check your phone.' : (r.msg || 'Not sent.')); }
+async function tgForget() { await api('/api/tg/save', { forget: true }); document.getElementById('tgToken').value = ''; tgSay('Key removed from this PC.'); }
 
 // ================= TEXT SIZE (A- / A+) =================
 // Scales the whole window in proportion (80%..200%), remembered on this PC.
@@ -1244,6 +1315,7 @@ setInterval(() => { if (appState.status === 'running') renderProgress(); }, 500)
 function renderState(st) {
   appState = st;
   syncUiFromServer(st);
+  renderTg(st);
   const exeEl = document.getElementById('blenderExe');
   if (document.activeElement !== exeEl) exeEl.value = st.blender_exe || '';
   renderBlenderPick(st);
@@ -1518,7 +1590,7 @@ async function fillRaw(id) {
 }
 // ---- RAW -> JOB converter ----
 let rawModalId = null, rawModalCmd = null;
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeRawModal(); });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { closeRawModal(); closeTg(); } });
 function closeRawModal() { document.getElementById('rawModal').classList.remove('on'); rawModalId = null; }
 async function rawConvert(id, btn) {
   const card = btn && btn.closest('.job-card');

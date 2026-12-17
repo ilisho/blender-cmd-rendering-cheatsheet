@@ -1,6 +1,10 @@
-BLND//CRUNCH v0.9.6 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.7 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.7: TELEGRAM button: a message on your phone when the render queue finishes or a job fails,
+        optionally progress at 25 / 50 / 75%. Set up once per PC with your own bot key (@BotFather).
+        The tool only sends: nothing is opened to the network, Telegram is not needed on the PC,
+        the key stays in config.json on that PC and is never shown again or written to the log.
 v0.9.6: the window opens the way you left it: text size, window size, its place on the screen and
         maximized or not are remembered (in config.json, so clearing browser data does not reset them).
 v0.9.5: narrow window / big text size: header buttons go to a second row instead of running off the
