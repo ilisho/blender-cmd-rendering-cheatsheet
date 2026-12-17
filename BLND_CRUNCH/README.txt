@@ -5,8 +5,8 @@ v0.9.8: BLND-CHAN got moods: happy eyes when a frame is saved and when the queue
         (wide eyes, sweat drop, !) when a job fails, heavy eyelids while paused, she dozes off after
         3 quiet minutes and wakes up when you move the mouse, and she gets annoyed if you poke her
         4 times in a row.
-        Her face is redrawn: bigger eyes with lashes and a highlight, fringe, a pointed chin,
-        and a straight neck with a choker.
+        She is redrawn from new art in a finer pixel (137 x 394 instead of 42 x 119): goggles,
+        vest, shorts, boots; the moods, blinking, breathing and the light wave work on the new look.
 v0.9.7: TELEGRAM button: a message on your phone when the render queue finishes or a job fails,
         optionally progress at 25 / 50 / 75%. Set up once per PC with your own bot key (@BotFather).
         The tool only sends: nothing is opened to the network, Telegram is not needed on the PC,
