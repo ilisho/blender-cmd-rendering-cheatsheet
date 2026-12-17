@@ -689,7 +689,7 @@
       </div>
       <div class="field-grp" style="margin-top: 12px;">
         <span class="field-lbl">BOT KEY:</span>
-        <input type="password" id="tgToken" style="flex:1; min-width: 0;" autocomplete="off" spellcheck="false" placeholder="paste the key from @BotFather" />
+        <input type="password" id="tgToken" style="flex:1; min-width: 0;" autocomplete="new-password" spellcheck="false" placeholder="paste the key from @BotFather" />
         <button class="btn btn-sm btn-blue" onclick="tgSaveKey()">SAVE KEY</button>
         <button class="btn btn-sm btn-blue" onclick="tgConnect()">CONNECT</button>
       </div>
@@ -824,7 +824,7 @@ function renderTg(st) {
   const tok = document.getElementById('tgToken');
   if (tok && document.activeElement !== tok && !tok.value) tok.placeholder = t.has_token ? 'a key is saved on this PC (paste a new one to replace it)' : 'paste the key from @BotFather';
   const s = document.getElementById('tgStatus');
-  if (s && !s.dataset.busy) s.textContent = (t.connected ? 'Connected.' : t.has_token ? 'Key saved. Press START in your bot, then CONNECT.' : 'Not set up yet.') + (t.last ? '  Last: ' + t.last : '');
+  if (s && !s.dataset.busy) s.textContent = (t.connected ? 'Connected' + (t.who ? ': messages go to ' + t.who + '.' : '.') : t.has_token ? 'Key saved. Press START in your bot, then CONNECT.' : 'Not set up yet.') + (t.last ? '  Last: ' + t.last : '');
 }
 function tgSay(msg) { const s = document.getElementById('tgStatus'); s.dataset.busy = '1'; s.textContent = msg; clearTimeout(s._t); s._t = setTimeout(() => { delete s.dataset.busy; renderTg(appState); }, 9000); }
 function openTg() { document.getElementById('tgModal').classList.add('on'); renderTg(appState); }

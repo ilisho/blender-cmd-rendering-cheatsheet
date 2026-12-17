@@ -1926,6 +1926,8 @@ def render_worker():
         if missing:
             push_log(f"[ERROR] .blend file not found: {job['blend_path']}", "err")
             push_state()
+            tg_err += 1
+            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}: the .blend file was not found.")
             continue
         # outside the lock: it reads the command and may touch the disk (checking paths can be slow)
         raw_info = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps") if is_raw else None
@@ -1986,6 +1988,8 @@ def render_worker():
             push_log(f"[RAW] {job['name']} :: the command box is empty - nothing to run", "warn")
             with STATE_LOCK:
                 job["status"] = "error"
+            tg_err += 1
+            tg_send(f"{PC_NAME}: render FAILED - {tg_job_label(job, job_index, job_count)}: the command box is empty.")
             continue
         resume_from = int(resume_at) if (resume_at is not None and not is_single) else None
         if resume_from is not None:
@@ -2245,7 +2249,7 @@ def render_worker():
     if not ABORT_FLAG and not PAUSE_FLAG and attempted:
         push_log(">>> ALL QUEUED RENDER JOBS FINISHED <<<", "ok")
         if tg_done or tg_err:
-            after = {"sleep": " The PC goes to sleep now.", "shutdown": " The PC shuts down now."}.get(post_action, "")
+            after = {"sleep": f" The PC goes to sleep in {post_delay}s.", "shutdown": f" The PC shuts down in {post_delay}s."}.get(post_action, "")
             tg_send(f"{PC_NAME}: render queue finished - {tg_done} job(s) done"
                     + (f", {tg_err} FAILED" if tg_err else "") + f", {tg_frames} frames rendered, {tg_dur(time.time() - tg_t0)}.{after}")
         if post_action in ("sleep", "shutdown"):
@@ -2303,6 +2307,10 @@ def clean_tg(d, base=None):
     for k in ("enabled", "progress", "names"):
         if isinstance(d.get(k), bool):
             out[k] = d[k]
+    if isinstance(d.get("chat_name"), str):
+        out["chat_name"] = re.sub(r"[^\w @.\-]", "", d["chat_name"])[:60]
+    if not out.get("chat_id"):
+        out.pop("chat_name", None)
     return out
 
 
@@ -2311,7 +2319,7 @@ def tg_public():
     t = STATE.get("tg", {})
     return {"has_token": bool(t.get("token")), "connected": bool(t.get("token") and t.get("chat_id")),
             "enabled": bool(t.get("enabled")), "progress": t.get("progress", True), "names": t.get("names", True),
-            "last": STATE.get("tg_last", "")}
+            "who": t.get("chat_name", ""), "last": STATE.get("tg_last", "")}
 
 
 def _tg_call(token, method, params, timeout=12):
@@ -2373,14 +2381,16 @@ def tg_connect():
             break
     if not chat:
         return {"ok": False, "bot": bot, "msg": f"The key is fine ({bot}). Now open {bot} in Telegram on your phone, press START (or send it any message) and press CONNECT again."}
+    who = " ".join(x for x in (str(chat.get("first_name") or ""), ("@" + str(chat["username"])) if chat.get("username") else "") if x) or "your chat"
     with STATE_LOCK:
-        STATE["tg"] = clean_tg({"chat_id": chat["id"], "enabled": True}, STATE.get("tg", {}))
+        STATE["tg"] = clean_tg({"chat_id": chat["id"], "enabled": True, "chat_name": who}, STATE.get("tg", {}))
+        who = STATE["tg"].get("chat_name") or "your chat"
     save_config()
     r = _tg_call(token, "sendMessage", {"chat_id": chat["id"], "text": f"BLND//CRUNCH on {PC_NAME} is connected. You will get a message here when a render queue finishes or fails."})
     if not r.get("ok"):
         return {"ok": False, "bot": bot, "msg": "Found your chat, but the test message failed: " + str(r.get("description", "?"))[:120]}
     _tg_note("connected")
-    return {"ok": True, "bot": bot, "msg": f"Connected to {bot}. Check your phone: the test message is there."}
+    return {"ok": True, "bot": bot, "msg": f"Connected: {bot} writes to {who}. Check your phone: the test message is there. (Not you? Press FORGET KEY.)"}
 
 
 def tg_dur(sec):
@@ -2810,7 +2820,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/tg/test":
             ok = tg_send(f"Test from BLND//CRUNCH on {PC_NAME}: notifications work.", force=True)
-            self._send_json({"ok": ok, "msg": "" if ok else "Not connected yet: paste the key and press CONNECT."})
+            self._send_json({"ok": ok, "msg": "" if ok else "Not connected yet: press CONNECT first (after pressing START in your bot)."})
             return
 
         if parsed.path == "/api/ui":           # text size / window size and place, remembered for the next launch
