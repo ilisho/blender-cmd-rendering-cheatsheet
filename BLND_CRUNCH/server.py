@@ -989,6 +989,8 @@ def _raw_expand(text, vars_, shell, in_single=False):
     def rep(m):
         name = m.group(1) or m.group(2)
         if name.lower().startswith("env:"):
+            if name[4:] not in os.environ:
+                vars_.setdefault("?", []).append(name)
             return os.environ.get(name[4:], "")
         v = vars_.get(name.lower())
         if v is None:
@@ -1132,11 +1134,14 @@ def _raw_read_expr(expr, f, colls, leftover):
         if keep:
             leftover.append(keep)
         return
+    local, alias = [], []
     for st in parts:
         n = st.replace("bpy.context.scene.render.image_settings.", "im.").replace("s.render.image_settings.", "im.")
         n = n.replace("bpy.context.scene.", "s.").replace(" ", "")
         if re.fullmatch(r"importbpy|s=bpy\.context\.scene|s=s|im=(s\.render\.image_settings|bpy\.context\.scene\.render\.image_settings)", n) \
                 or n.startswith("print('__BLND_RANGE__'"):
+            if n.startswith(("s=bpy", "im=")):
+                alias.append(st)        # code kept below may use these short names
             continue
         mm = _COLL_RE.match(st) or _COLL_RE2.match(st.strip())
         if mm:
@@ -1173,7 +1178,9 @@ def _raw_read_expr(expr, f, colls, leftover):
             else:
                 f["fmt_compression"] = mm.group(2)
             continue
-        leftover.append(st)
+        local.append(st)
+    if local:
+        leftover.extend(alias + local)
 
 
 def _raw_blender_call(argv, cwd, notes):
