@@ -1350,6 +1350,15 @@ def _raw_call_to_job(call, notes):
 def parse_raw_command(text, shell):
     """-> {"ok", "jobs": [fields], "notes": [...], "skipped": [...], "error"}"""
     vars_, cwd, calls, notes, skipped, cwd_stack = {}, None, [], [], [], []
+    heres, written = [], {}          # PowerShell here-strings (@' ... '@) and the files the command writes from them
+    show = lambda x: re.sub(r"\x02HS\d+\x02", "@' ... '@", x)
+    if shell == "ps":
+        def _hs(m):
+            if m.group(1) == '"' and re.search(r"[$`]", m.group(2)):
+                return m.group(0)                     # expands variables: can't know the text
+            heres.append(m.group(2).replace("\r\n", "\n"))
+            return f"\x02HS{len(heres) - 1}\x02"
+        text = re.sub(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", _hs, text or "", flags=re.S)
     try:
         for st in _raw_split_statements(text or "", shell):
             low = st.lower()
@@ -1357,6 +1366,21 @@ def parse_raw_command(text, shell):
                 continue
             if RAW_LOOP_RE.search(st):
                 raise ValueError(f"loops / functions can't be converted ({st[:40]}...) - keep it as RAW")
+            mh = re.match(r"^\x02HS(\d+)\x02\s*\|\s*(set-content|out-file|sc)\b(.*)$", st, re.I | re.S)
+            if mh:                                    # @' code '@ | Set-Content $py  -> remember what that file holds
+                vars_["?"] = []
+                tk = _raw_tokens(mh.group(3), vars_, "ps")
+                unk, path, k = vars_.pop("?", []), None, 0
+                while k < len(tk):
+                    if tk[k].lower() == "-encoding":
+                        k += 2; continue
+                    if tk[k].startswith("-"):
+                        k += 1; continue
+                    path = tk[k]; break
+                if path and not unk:
+                    full = path if ntpath.isabs(path) or not cwd else ntpath.join(cwd, path)
+                    written[ntpath.normcase(ntpath.normpath(full))] = heres[int(mh.group(1))]
+                    skipped.append(st[:70]); continue
             if re.match(r"^(if|elseif|else)\b", low):
                 if re.search(r"\bblender(\.exe)?\b", low) and re.search(r"\s-(a|f)\b|--render-(anim|frame)\b", low):
                     raise ValueError("a render inside if / else can't be converted - keep it as RAW")
@@ -1404,6 +1428,8 @@ def parse_raw_command(text, shell):
                 if unknown or (shell == "ps" and "$(" in st):
                     what = ("$" + unknown[0]) if unknown else "$( ... )"
                     raise ValueError(f"{what} is not a plain value set in this command (unknown or computed) - can't convert, keep it as RAW")
+                if any("\x02HS" in t for t in toks):
+                    raise ValueError("a here-string (@' ... '@) inside a Blender call can't be converted - keep it as RAW")
                 if shell == "cmd" and any(re.search(r"%\w+%|%~\w", t) for t in toks):
                     raise ValueError("the command has a %variable% that is not set in it - can't convert, keep it as RAW")
                 calls.append(_raw_blender_call(toks, cwd, notes)); continue
@@ -1423,13 +1449,23 @@ def parse_raw_command(text, shell):
             if e.lower() not in ("blender", "blender.exe") and os.path.normcase(resolve_exe(e)) != os.path.normcase(cur or ""):
                 notes.append(f"the command uses {e} - the tool will use the BLENDER picked at the top ({STATE.get('blender_exe')})")
         for jf in jobs:
+            sp = jf.get("script_path")
+            key = ntpath.normcase(ntpath.normpath(sp)) if sp else None
+            if key in written:
+                if jf.get("script_args"):
+                    notes.append(f"the command itself writes {sp} - the job will NOT create it: save that script as a file first")
+                else:
+                    jf["py_code"] = written[key].strip("\n") + ("\n" + jf["py_code"] if jf.get("py_code") else "")
+                    del jf["script_path"]
+                    notes.append("the script that the command writes itself (@' ... '@ | Set-Content) is now the job's EXTRA PYTHON - no temp .py file needed")
+        for jf in jobs:
             if not os.path.exists(jf["blend_path"]):
                 notes.append(f"FILE NOT FOUND on this PC: {jf['blend_path']}")
             if jf.get("script_path") and not os.path.exists(jf["script_path"]):
                 notes.append(f"SCRIPT NOT FOUND on this PC: {jf['script_path']}")
-        return {"ok": True, "jobs": jobs, "notes": list(dict.fromkeys(notes)), "skipped": skipped}
+        return {"ok": True, "jobs": jobs, "notes": [show(x) for x in dict.fromkeys(notes)], "skipped": [show(x) for x in skipped]}
     except (ValueError, IndexError) as e:
-        return {"ok": False, "error": str(e), "jobs": [], "notes": notes, "skipped": skipped}
+        return {"ok": False, "error": show(str(e)), "jobs": [], "notes": [show(x) for x in notes], "skipped": [show(x) for x in skipped]}
     except Exception as e:
         return {"ok": False, "error": f"could not read this command ({type(e).__name__}: {e})", "jobs": [], "notes": notes, "skipped": skipped}
 

@@ -1386,14 +1386,15 @@ function rawShellGuess(cmd, sh) {
   const t = String(cmd || '');
   if (!t.trim()) return null;
   const pick = list => { for (const re of list) { const m = t.match(re); if (m) return m[0].trim().replace(/^[;(="]/, '').slice(0, 24); } return null; };
-  if (sh === 'cmd') {
-    const hit = pick([/^\s*&\s*[{"']/m, /\b(Write-Host|Write-Output|Test-Path|Set-Location|Start-Sleep|Join-Path|Get-ChildItem|ForEach-Object|Tee-Object|Out-Null)\b/i,
-                      /\$env:\w+/i, /(^|[\s;(="])\$[A-Za-z_]\w*/m, /`[ \t]*$/m]);
-    return hit ? { to: 'ps', hit } : null;
-  }
-  const hit = pick([/^\s*@?echo\s+off\b/mi, /%~[a-z]*\d/i, /(?<!['\w])%[A-Za-z_]\w*%/, /^\s*set\s+"?\w+=/mi, /^\s*(setlocal|endlocal|goto|rem)\b/mi,
-                    /^\s*if\s+(not\s+)?exist\b/mi, /\^[ \t]*$/m]);
-  return hit ? { to: 'cmd', hit } : null;
+  const PS = [/^\s*&\s*[{"']/m, /@['"][ \t]*$/m, /\b(Write-Host|Write-Output|Test-Path|Set-Location|Set-Content|Start-Sleep|Join-Path|Get-ChildItem|ForEach-Object|Tee-Object|Out-Null)\b/i,
+              /\$env:\w+/i, /(^|[\s;(="])\$[A-Za-z_]\w*/m, /`[ \t]*$/m];
+  const CMD = [/^\s*@?echo\s+off\b/mi, /%~[a-z]*\d/i, /(?<!['\w])%[A-Za-z_]\w*%/, /^\s*set\s+"?\w+=/mi, /^\s*(setlocal|endlocal|goto|rem)\b/mi,
+               /^\s*if\s+(not\s+)?exist\b/mi, /\^[ \t]*$/m];
+  // a hint only when the text has more signs of the OTHER shell than of the one that is set
+  const count = list => list.filter(re => re.test(t)).length;
+  const hit = pick(sh === 'cmd' ? PS : CMD);
+  if (!hit || count(sh === 'cmd' ? PS : CMD) <= count(sh === 'cmd' ? CMD : PS)) return null;
+  return { to: sh === 'cmd' ? 'ps' : 'cmd', hit };
 }
 function rawHintHtml(id, cmd, sh) {
   const g = rawShellGuess(cmd, sh);
