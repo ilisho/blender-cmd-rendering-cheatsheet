@@ -942,9 +942,19 @@ window.addEventListener('pagehide', () => {      // closing: also catches a wind
   } catch (e) {}
 });
 
-// ================= OPTIONAL 8-BIT KEYGEN CHIPTUNE =================
-let audioCtx = null, chipTimer = null, chipOn = false, stepIdx = 0;
-const notes = [220, 261.63, 329.63, 440, 329.63, 261.63, 196, 246.94, 293.66, 392, 293.66, 246.94, 174.61, 220, 261.63, 349.23];
+// ================= OPTIONAL CHIPTUNE: a tiny tracker, everything is synthesized here =================
+// Keygen-style chip drum'n'bass. The whole tune grows out of four numbers (CHIP_SEED): the same little
+// motif is the melody, then again 4x slower inside it, then again 16x slower as the chord progression -
+// and once more 2x faster as the sparkle on top. Nothing is downloaded and there are no sound files.
+let audioCtx = null, chipTimer = null, chipOn = false, stepIdx = 0, chip = null, chipNext = 0;
+const CHIP_BPM = 172, CHIP_STEP = 60 / CHIP_BPM / 4;            // one step = a 16th note
+const CHIP_SCALE = [0, 2, 3, 5, 7, 8, 10];                       // natural minor
+const CHIP_SEED = [0, 5, 3, 6];
+const CHIP_SONG = [['intro', 8], ['dropA', 16], ['break', 8], ['dropB', 16], ['turn', 4]];   // parts, in bars
+const CHIP_BARS = CHIP_SONG.reduce((a, p) => a + p[1], 0);
+const chipFreq = (deg, base) => base * Math.pow(2, Math.floor(deg / 7) + CHIP_SCALE[((deg % 7) + 7) % 7] / 12);
+const chipDeg = k => CHIP_SEED[k & 3] + CHIP_SEED[(k >> 2) & 3] + CHIP_SEED[(k >> 4) & 3];
+
 function playBeep(freq = 660, dur = 0.04) {
   if (!chipOn || !audioCtx) return;
   const osc = audioCtx.createOscillator();
@@ -956,23 +966,191 @@ function playBeep(freq = 660, dur = 0.04) {
   osc.connect(gain); gain.connect(audioCtx.destination);
   osc.start(); osc.stop(audioCtx.currentTime + dur);
 }
+
+function makeChip(ctx, dest) {
+  const master = ctx.createGain(); master.gain.value = 0.55;
+  const duck = ctx.createGain();                                 // closed for a moment = a "dropout" glitch
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -16; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.12;
+  duck.connect(comp); comp.connect(master); master.connect(dest);
+
+  const waves = {};
+  const wave = duty => {                                         // pulse wave with the given duty cycle
+    if (!waves[duty]) {
+      const n = 48, re = new Float32Array(n), im = new Float32Array(n);
+      for (let h = 1; h < n; h++) re[h] = 2 / (h * Math.PI) * Math.sin(h * Math.PI * duty);
+      waves[duty] = ctx.createPeriodicWave(re, im);
+    }
+    return waves[duty];
+  };
+  const sr = ctx.sampleRate, white = ctx.createBuffer(1, sr, sr), metal = ctx.createBuffer(1, sr >> 1, sr);
+  { const w = white.getChannelData(0), m = metal.getChannelData(0);
+    let x = 22222; const r = () => ((x = (x * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    for (let i = 0; i < w.length; i++) w[i] = r();
+    let l = 1, v = 1;                                            // short-loop shift register: the buzzy "metal" noise of old chips
+    for (let i = 0; i < m.length; i++) { if (i % 3 === 0) { const b = (l ^ (l >> 6)) & 1; l = (l >> 1) | (b << 14); v = (l & 1) ? 1 : -1; } m[i] = v; } }
+
+  const pulse = (f, t, dur, vol, duty, o = {}) => {
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    if (o.tri) osc.type = 'triangle'; else osc.setPeriodicWave(wave(duty));
+    osc.frequency.setValueAtTime(f, t);
+    if (o.arp) o.arp.forEach((fr, k) => osc.frequency.setValueAtTime(fr, t + k * o.rate));
+    if (o.slide) osc.frequency.exponentialRampToValueAtTime(o.slide, t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.004);
+    if (o.pluck) g.gain.exponentialRampToValueAtTime(vol * 0.3, t + dur - 0.012); else g.gain.setValueAtTime(vol, t + dur - 0.012);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    osc.connect(g); g.connect(duck);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  };
+  const noise = (buf, t, dur, vol, type, freq, rate = 1) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
+    f.type = type; f.frequency.value = freq; f.Q.value = 0.8;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    s.connect(f); f.connect(g); g.connect(duck);
+    s.start(t, (t * 7.13) % 0.4); s.stop(t + dur + 0.01);
+  };
+  const kick = (t, vol = 0.3) => {
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, t); osc.frequency.exponentialRampToValueAtTime(46, t + 0.085);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+    osc.connect(g); g.connect(duck); osc.start(t); osc.stop(t + 0.19);
+    pulse(120, t, 0.02, vol * 0.25, 0.5, { slide: 60 });
+  };
+  const snare = (t, vol = 0.3, pitch = 1) => {
+    noise(white, t, 0.14, vol, 'bandpass', 2100 * pitch);
+    pulse(210 * pitch, t, 0.06, vol * 0.5, 0.5, { tri: true, slide: 130 * pitch });
+  };
+  const hat = (t, vol, open) => noise(metal, t, open ? 0.11 : 0.028, vol, 'highpass', 6500);
+
+  const rnd = (bar, k) => { const v = Math.sin(bar * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const S = CHIP_STEP;
+
+  function step(i, t) {
+    const bar = Math.floor(i / 16), s = i % 16, loop = Math.floor(bar / CHIP_BARS);
+    let sb = bar % CHIP_BARS, sec = '';
+    for (const [name, len] of CHIP_SONG) { if (sb < len) { sec = name; break; } sb -= len; }
+    const drop = sec === 'dropA' || sec === 'dropB', B = sec === 'dropB';
+    const chord = CHIP_SEED[(sb >> 1) & 3];
+    const R = k => rnd(bar + loop * 53, k);
+    // fill at the end of a phrase: 1 = snare roll, 2 = stutter, 3 = dive into silence
+    const fill = drop && sb % 4 === 3 ? 1 + Math.floor(R(1) * 3) : (sec === 'intro' && sb === 7) ? 1 : (sec === 'turn' && sb === 3) ? 2 : 0;
+    const inRoll = fill === 1 && s >= 8, inStut = fill === 2 && s >= 12, inDive = fill === 3 && s >= 10;
+    const quiet = inRoll || inStut || inDive;
+
+    // ---- drums ----
+    if (inRoll) {
+      const p = (s - 8) / 8, v = 0.1 + p * 0.22;
+      snare(t, v, 1 + p * 0.6);
+      if (s >= 12) snare(t + S / 2, v, 1 + p * 0.6 + 0.04);
+      if (s >= 14) { snare(t + S / 4, v * 0.8, 1.7); snare(t + S * 3 / 4, v * 0.8, 1.75); }
+    } else if (inDive) {
+      if (s === 10) { pulse(chipFreq(chord, 220), t, S * 2, 0.16, 0.25, { slide: 28 }); pulse(chipFreq(chord, 110), t, S * 2, 0.2, 0.5, { tri: true, slide: 20 }); }
+      if (s === 12) { duck.gain.setValueAtTime(0, t); duck.gain.setValueAtTime(1, t + S * 2); }
+      if (s === 14) kick(t, 0.36);
+      if (s === 15) { kick(t, 0.3); snare(t + S / 2, 0.2, 1.3); }
+    } else if (!inStut) {
+      const alt = sb % 2 === 1;
+      let K = [], N = [], G = [];
+      if (sec === 'dropA' || sec === 'turn') { K = alt ? [0, 6, 10] : [0, 10]; N = [4, 12]; G = alt ? [15] : []; }
+      else if (B) { K = alt ? [0, 10, 11] : [0, 3, 10]; N = alt ? [4, 12, 14] : [4, 12]; G = alt ? [7] : [7, 9]; }
+      else if (sec === 'break') { K = [0]; N = [8]; }
+      else if (sec === 'intro' && sb >= 6) K = [0, 4, 8, 12];
+      if (K.includes(s)) kick(t, sec === 'intro' ? 0.2 : 0.3);
+      if (N.includes(s)) snare(t, 0.34);
+      if (G.includes(s)) snare(t, 0.09, 1.25);
+      if (drop || sec === 'turn') {
+        if (s % 2 === 0) hat(t, s === 14 && !alt ? 0.1 : 0.075, s === 14 && !alt);
+        else if (B) hat(t, 0.035);
+      } else if (sec === 'break') { if (s % 4 === 0) hat(t, 0.06); }
+      else if (sec === 'intro' && sb >= 4 && s % 2 === 0) hat(t, 0.035 + (sb - 4) * 0.012);
+    }
+
+    // ---- bass: the slowest copy of the motif ----
+    if (!quiet && (drop || sec === 'turn')) {
+      const hits = B ? [0, 2, 3, 6, 8, 10, 11, 14] : [0, 3, 6, 8, 11, 14], up = B ? [3, 11] : [6, 14];
+      const h = hits.indexOf(s);
+      if (h >= 0) {
+        const len = ((hits[h + 1] || 16) - s) * S * 0.86, f = chipFreq(chord, 55) * (up.includes(s) ? 2 : 1);
+        const wob = B && sb % 4 === 2 && s === 14 ? { slide: f * 2 } : {};
+        pulse(f, t, len, 0.11, [0.5, 0.25, 0.125][h % 3], wob);
+        pulse(f, t, len, 0.06, 0.5, Object.assign({ tri: true }, wob));
+      }
+    } else if (sec === 'break' && s === 0) {
+      const f = chipFreq(chord, 55);
+      pulse(f, t, S * 15, 0.1, 0.25); pulse(f, t, S * 15, 0.08, 0.5, { tri: true });
+    }
+
+    // ---- arpeggio: the chord, played as one fast broken note (the classic keygen sound) ----
+    if (!quiet && s % 2 === 0) {
+      const d = chord + (sec === 'break' ? CHIP_SEED[(s >> 2) & 3] : 0);
+      const fr = [0, 2, 4, 7, 4, 2].map(x => chipFreq(d + x, 220));
+      const vol = sec === 'intro' ? 0.1 : sec === 'break' ? 0.085 : 0.05;
+      pulse(fr[0], t, S * 2 * 0.95, vol, 0.5, { arp: fr, rate: S / 3 });
+    }
+
+    // ---- lead: the motif itself, with a tracker-style echo ----
+    if (!quiet && drop) {
+      const hits = B ? [0, 2, 3, 6, 8, 10, 11, 14] : [0, 3, 4, 6, 8, 11, 12, 14];
+      const h = hits.indexOf(s);
+      if (h >= 0) {
+        const k = sb * 8 + h + (B ? 5 : 0), f = chipFreq(chipDeg(k), 220);
+        const len = ((hits[h + 1] || 16) - s) * S * 0.9;
+        pulse(f, t, len, 0.12, 0.25, { pluck: true });
+        pulse(f * 1.006, t, len, 0.05, 0.125, { pluck: true });             // a second, slightly detuned voice: fatter
+        pulse(f, t + S * 3, S * 0.9, 0.042, 0.125, { pluck: true });        // echo
+      }
+    }
+    // ---- sparkle: the same motif twice as fast, two octaves up ----
+    if (!quiet && (B || sec === 'break' || (sec === 'intro' && sb >= 2))) {
+      const f = chipFreq(chipDeg(i) % 14, 880);
+      pulse(f, t, S * 0.55, sec === 'break' ? 0.05 : sec === 'intro' ? 0.045 : 0.032, 0.125, { pluck: true });
+    }
+
+    // ---- glitches ----
+    if (inStut) {                                                // the last note gets stuck and jumps octaves
+      const f = chipFreq(chipDeg(sb * 8 + 7), 220);
+      for (let n = 0; n < 3; n++) pulse(f * [1, 2, 0.5, 4][(s * 3 + n) % 4], t + n * S / 3, S / 3 * 0.8, 0.09, 0.25);
+      if (s === 15) kick(t + S / 2, 0.3);
+    }
+    if (drop && !quiet && R(s + 20) < 0.04) {                    // a burst of data
+      for (let n = 0; n < 6; n++) pulse(chipFreq(Math.floor(R(s * 9 + n) * 14), 880), t + n * S / 6, S / 6 * 0.9, 0.045, 0.125);
+      if (R(s + 60) < 0.5) { duck.gain.setValueAtTime(0, t + S); duck.gain.setValueAtTime(1, t + S * 1.5); }
+    }
+  }
+  return { master, step };
+}
+
+function chipPump() {
+  if (!chip || !audioCtx) return;
+  const now = audioCtx.currentTime, ahead = document.hidden ? 1.6 : 0.2;
+  if (chipNext < now) { const miss = Math.ceil((now - chipNext) / CHIP_STEP); stepIdx += miss; chipNext += miss * CHIP_STEP; }
+  while (chipNext < now + ahead) { chip.step(stepIdx++, chipNext); chipNext += CHIP_STEP; }
+}
 function toggleChiptune() {
   chipOn = !chipOn;
   const btn = document.getElementById('btnMusic');
   btn.textContent = chipOn ? '♪ CHIPTUNE: ON' : '♪ CHIPTUNE: OFF';
   btn.classList.toggle('btn-orange', chipOn);
+  if (chipTimer) { clearInterval(chipTimer); chipTimer = null; }
+  if (chip) {                                                    // fade out what is still sounding
+    const old = chip, n = audioCtx.currentTime;
+    old.master.gain.setValueAtTime(old.master.gain.value, n);
+    old.master.gain.linearRampToValueAtTime(0, n + 0.06);
+    setTimeout(() => { try { old.master.disconnect(); } catch (e) {} }, 400);
+    chip = null;
+  }
   if (chipOn) {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    chipTimer = setInterval(() => {
-      const f = notes[stepIdx % notes.length];
-      playBeep(f, 0.11);
-      if (stepIdx % 4 === 0) playBeep(f * 0.5, 0.14);
-      stepIdx++;
-    }, 145);
-  } else if (chipTimer) {
-    clearInterval(chipTimer);
-    chipTimer = null;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      chip = makeChip(audioCtx, audioCtx.destination);
+      stepIdx = 0; chipNext = audioCtx.currentTime + 0.08;
+      chipTimer = setInterval(chipPump, 25);
+      chipPump();
+    } catch (e) { chip = null; }
   }
 }
 

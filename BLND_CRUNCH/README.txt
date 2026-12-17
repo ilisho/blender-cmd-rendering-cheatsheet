@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.9.10 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.11 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.11: CHIPTUNE is a real tune now: keygen-style chip drum'n'bass with glitches, made by a small
+         tracker inside the page (no sound files, nothing downloaded).
 v0.9.10: TELEGRAM: you can give each PC your own name for the messages (THIS PC IS CALLED), so the
          Windows computer name is not sent and you see at once which machine is writing.
          BLND-CHAN strikes one of two poses (picked at random) when you poke her, with a short glitch
