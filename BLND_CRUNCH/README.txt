@@ -1,6 +1,8 @@
-BLND//CRUNCH v0.9.3 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.4 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.4: text size: A- / A+ buttons at the top scale the whole window in proportion (80%..200%),
+        the middle button shows the size and resets it to 100%; remembered on this PC.
 v0.9.3: RAW range reading covers more cases: -s without -e (start from the command, end from the
         .blend), and the probe also fires at LAUNCH for a command saved before the update, filling
         the running bar as soon as the file is read. CONVERT TO JOB still refuses half ranges.

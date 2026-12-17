@@ -34,7 +34,8 @@
     font-family: var(--font);
     font-size: 12px;
     line-height: 1.35;
-    height: 100vh;
+    zoom: var(--ui-zoom, 1);                      /* A- / A+ buttons: the whole window scales in proportion */
+    height: calc(100vh / var(--ui-zoom, 1));      /* ...and still fills exactly one screen */
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -97,7 +98,9 @@
     text-shadow: 1px 1px 0 #000;
     margin-top: 2px;
   }
-  .header-badges { display: flex; gap: 8px; align-items: center; }
+  .header-badges { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+  .header-badges .btn, .brand-title, .brand-sub { white-space: nowrap; }
+  .header-overlay > div:first-child { min-width: 0; overflow: hidden; }      /* big text size: the title clips, it never wraps */
   .marquee-bar {
     position: absolute;
     bottom: 0;
@@ -450,7 +453,7 @@
     text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000;
   }
   .prog-text span { background: rgba(10,10,14,0.78); padding: 0 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .stat-row { display: flex; gap: 12px; font-size: 10px; color: var(--muted); }
+  .stat-row { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 10px; color: var(--muted); }
   .stat-row b { color: var(--blue-hi); }
   .stat-row b.o { color: var(--orange-hi); }
 
@@ -536,6 +539,9 @@
     </div>
     <div class="header-badges">
       <button class="btn btn-sm" id="btnUpdate" onclick="updateClick()" title="Check GitHub for a new version">CHECK FOR UPDATES</button>
+      <button class="btn btn-sm" onclick="uiZoom(-1)" title="Smaller text (the whole window scales)">A&minus;</button>
+      <button class="btn btn-sm" id="btnZoom" onclick="uiZoom(0)" title="Text size. Click to go back to 100%">100%</button>
+      <button class="btn btn-sm" onclick="uiZoom(1)" title="Bigger text (the whole window scales, up to 200%)">A+</button>
       <button class="btn btn-sm" id="btnMusic" onclick="toggleChiptune()">♪ CHIPTUNE: OFF</button>
       <span class="badge b-ready" id="globalLed">STANDBY</span>
     </div>
@@ -757,6 +763,23 @@
   }
   draw();
 })();
+
+// ================= TEXT SIZE (A- / A+) =================
+// Scales the whole window in proportion (80%..200%), remembered on this PC.
+let uiScale = 1;
+try { uiScale = parseFloat(localStorage.getItem('crunch_ui_zoom')) || 1; } catch (e) {}
+function applyUiZoom() {
+  uiScale = Math.min(2, Math.max(0.8, Math.round(uiScale * 10) / 10));
+  document.documentElement.style.setProperty('--ui-zoom', String(uiScale));
+  const b = document.getElementById('btnZoom');
+  if (b) b.textContent = Math.round(uiScale * 100) + '%';
+}
+function uiZoom(dir) {
+  uiScale = dir === 0 ? 1 : uiScale + dir * 0.1;
+  applyUiZoom();
+  try { localStorage.setItem('crunch_ui_zoom', String(uiScale)); } catch (e) {}
+}
+applyUiZoom();
 
 // ================= OPTIONAL 8-BIT KEYGEN CHIPTUNE =================
 let audioCtx = null, chipTimer = null, chipOn = false, stepIdx = 0;
