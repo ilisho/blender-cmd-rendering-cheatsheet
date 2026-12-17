@@ -541,8 +541,8 @@ def _probe_blend(job_id):
             job = next((j for j in STATE["queue"] if j["id"] == job_id), None)
             if job:
                 if found:
-                    first = not job.get("probed")
-                    if first or (job.get("render_mode") or "scene") == "scene":
+                    first = not job.get("probed") and not job.get("from_raw")
+                    if (first and not job.get("keep_range")) or (job.get("render_mode") or "scene") == "scene":
                         # a CUSTOM RANGE / 1 FRAME you typed is not overwritten by reading the file again
                         job["frame_start"] = int(found.get("frame_start", 1))
                         job["frame_end"] = int(found.get("frame_end", 250))
@@ -932,6 +932,407 @@ def _coll_expr(st, touched, file_state):
 def split_args(text):
     """Arguments line -> list, keeping "quoted parts" together (Windows paths keep their backslashes)."""
     return [a if a else b for a, b in re.findall(r'"([^"]*)"|(\S+)', text or "")]
+
+
+# ---------------------------------------------------------------------------
+# RAW -> JOB converter: reads a CMD / PowerShell command (or a whole small script)
+# and turns every Blender call in it into a normal queue job. Anything that has no
+# field in the tool is kept as EXTRA PYTHON / FLAGS / SCRIPT ARGS, so nothing is lost.
+# ---------------------------------------------------------------------------
+RAW_SKIP_WORDS = {"write-host", "write-output", "echo", "cls", "clear", "pause", "exit", "return", "rem",
+                  "pushd", "popd", "title", "color", "chcp", "start-sleep", "timeout", "rundll32", "shutdown",
+                  "test-path", "setlocal", "endlocal", "@echo"}
+RAW_LOOP_RE = re.compile(r"^\s*(foreach|for|while|do|function|goto|switch|try|until)\b|^\s*:\w", re.I)
+
+
+def _raw_split_statements(text, shell):
+    """Script text -> statements (newlines, ';', '&&', and '&' in CMD), quotes / braces / parens respected."""
+    t = text.replace("\r\n", "\n")
+    t = re.sub(r"[`^]\n", " ", t) if shell == "ps" else re.sub(r"\^\n", " ", t)
+    s = t.strip()
+    m = re.match(r"^&?\s*\{(.*)\}\s*$", s, re.S)      # & { ... } wrapper from PowerShell blocks
+    if m and shell == "ps":
+        s = m.group(1)
+    out, cur, q, depth, i = [], [], None, 0, 0
+    while i < len(s):
+        ch = s[i]
+        if q:
+            cur.append(ch)
+            if shell == "ps" and ch == "`" and i + 1 < len(s):
+                cur.append(s[i + 1]); i += 2; continue
+            if ch == q:
+                q = None
+        elif ch == '"' or (ch == "'" and shell == "ps"):
+            q = ch; cur.append(ch)
+        elif ch in "{(":
+            depth += 1; cur.append(ch)
+        elif ch in "})":
+            depth = max(0, depth - 1); cur.append(ch)
+        elif depth == 0 and (ch == "\n" or ch == ";" or s.startswith("&&", i)
+                             or (shell == "cmd" and ch == "&")):
+            out.append("".join(cur)); cur = []
+            if s.startswith("&&", i):
+                i += 1
+        else:
+            cur.append(ch)
+        i += 1
+    out.append("".join(cur))
+    return [x.strip() for x in out if x.strip()]
+
+
+def _raw_expand(text, vars_, shell, in_single=False):
+    if shell == "cmd":
+        return re.sub(r"%(\w+)%", lambda m: vars_.get(m.group(1).lower(), os.environ.get(m.group(1), m.group(0))), text)
+    if in_single:
+        return text
+
+    def rep(m):
+        name = m.group(1) or m.group(2)
+        if name.lower().startswith("env:"):
+            return os.environ.get(name[4:], "")
+        return vars_.get(name.lower(), m.group(0))
+    return re.sub(r"\$\{([^}]+)\}|\$([A-Za-z_][\w:]*)", rep, text)
+
+
+def _raw_tokens(stmt, vars_, shell):
+    """One statement -> argv list, like Windows / PowerShell would pass it to blender.exe."""
+    if shell == "cmd":
+        stmt = _raw_expand(stmt, vars_, "cmd")
+    toks, cur, have, i, n = [], [], False, 0, len(stmt)
+    while i < n:
+        ch = stmt[i]
+        if ch.isspace():
+            if have:
+                toks.append("".join(cur)); cur = []; have = False
+            i += 1; continue
+        have = True
+        if ch == "'" and shell == "ps":
+            j = i + 1; buf = []
+            while j < n:
+                if stmt[j] == "'" and j + 1 < n and stmt[j + 1] == "'":
+                    buf.append("'"); j += 2; continue
+                if stmt[j] == "'":
+                    break
+                buf.append(stmt[j]); j += 1
+            cur.append("".join(buf)); i = j + 1; continue
+        if ch == '"':
+            j = i + 1; buf = []
+            while j < n:
+                c = stmt[j]
+                if shell == "ps" and c == "`" and j + 1 < n:
+                    buf.append({'"': "\x00", "$": "\x01"}.get(stmt[j + 1], stmt[j + 1])); j += 2; continue
+                if c == "\\":
+                    k = j
+                    while k < n and stmt[k] == "\\":
+                        k += 1
+                    nb = k - j
+                    if k < n and stmt[k] == '"' and shell == "cmd":
+                        closing = (k + 1 >= n) or stmt[k + 1].isspace()
+                        if nb % 2 == 1 and not closing:
+                            buf.append("\\" * (nb // 2) + '"'); j = k + 1; continue
+                        buf.append("\\" * (nb // 2 if nb % 2 == 0 else nb)); j = k; continue
+                    buf.append("\\" * nb); j = k; continue
+                if c == '"':
+                    if shell == "ps" and j + 1 < n and stmt[j + 1] == '"':
+                        buf.append('"'); j += 2; continue
+                    break
+                buf.append(c); j += 1
+            piece = "".join(buf)
+            if shell == "ps":
+                piece = _raw_expand(piece, vars_, "ps").replace("\\\x00", '"').replace("\x00", '"').replace('\\"', '"').replace("\x01", "$")
+            cur.append(piece); i = j + 1; continue
+        if shell == "ps" and ch == "`" and i + 1 < n:
+            cur.append(stmt[i + 1]); i += 2; continue
+        j = i
+        stops = "\"'`" if shell == "ps" else '"'
+        while j < n and not stmt[j].isspace() and stmt[j] not in stops:
+            j += 1
+        if j == i:
+            j = i + 1
+        piece = stmt[i:j]
+        if shell == "ps":
+            piece = _raw_expand(piece, vars_, "ps")
+        cur.append(piece); i = j
+    if have:
+        toks.append("".join(cur))
+    return toks
+
+
+def _py_top_split(expr):
+    out, cur, q, depth = [], [], None, 0
+    for ch in expr:
+        if q:
+            cur.append(ch)
+            if ch == q:
+                q = None
+            continue
+        if ch in "'\"":
+            q = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == ";" and depth == 0:
+            out.append("".join(cur).strip()); cur = []; continue
+        cur.append(ch)
+    out.append("".join(cur).strip())
+    return [x for x in out if x]
+
+
+_B64_EXEC_RE = re.compile(r"exec\(\s*base64\.b64decode\(\s*'([A-Za-z0-9+/=]+)'\s*\)\.decode\(\s*'utf-8'\s*\)\s*\)")
+_COLL_RE = re.compile(r"""^\(?\s*setattr\(\s*bpy\.data\.collections\[\s*(['"])(.+?)\1\s*\]\s*,\s*'hide_render'\s*,\s*(True|False)\s*\)""")
+_COLL_RE2 = re.compile(r"""^bpy\.data\.collections\[\s*(['"])(.+?)\1\s*\]\.hide_render\s*=\s*(True|False)$""")
+
+
+def _raw_read_expr(expr, f, colls, leftover):
+    """Our own --python-expr pieces -> job fields; collection switches -> colls; the rest -> leftover."""
+    m = _B64_EXEC_RE.search(expr)
+    if m:
+        try:
+            leftover.append(base64.b64decode(m.group(1)).decode("utf-8"))
+            return
+        except Exception:
+            pass
+    for st in _py_top_split(expr):
+        n = st.replace("bpy.context.scene.render.image_settings.", "im.").replace("s.render.image_settings.", "im.")
+        n = n.replace("bpy.context.scene.", "s.").replace(" ", "")
+        if re.fullmatch(r"importbpy|s=bpy\.context\.scene|s=s|im=(s\.render\.image_settings|bpy\.context\.scene\.render\.image_settings)", n) \
+                or n.startswith("print('__BLND_RANGE__'"):
+            continue
+        mm = _COLL_RE.match(st) or _COLL_RE2.match(st.strip())
+        if mm:
+            colls[mm.group(2)] = (mm.group(3) == "False")      # True = renders
+            continue
+        if n == "s.render.use_overwrite=False":
+            f["skip_existing"] = True; continue
+        if n == "s.render.use_overwrite=True":
+            f["skip_existing"] = False; continue
+        mm = re.fullmatch(r"\(?setattr\(s\.(cycles,'samples'|eevee,'taa_render_samples'),(\d+)\).*", n)
+        if mm:
+            f["samples"] = int(mm.group(2)); continue
+        if n == "s.render.film_transparent=True":
+            f["alpha"] = True; continue
+        if n.startswith("(setattr(s.cycles,'film_transparent_glass',True)") or n.startswith("(setattr(im,'color_mode','RGBA')ifim.file_format"):
+            continue
+        mm = re.fullmatch(r"s\.render\.use_persistent_data=(True|False)", n)
+        if mm:
+            f["persistent"] = "on" if mm.group(1) == "True" else "off"; continue
+        mm = re.fullmatch(r"\(?setattr\(s\.cycles,'(use_adaptive_sampling|use_denoising)',(True|False)\).*", n)
+        if mm:
+            f["adaptive" if mm.group(1) == "use_adaptive_sampling" else "denoise"] = "on" if mm.group(2) == "True" else "off"; continue
+        mm = re.fullmatch(r"\(?setattr\(s\.cycles,'adaptive_threshold',([0-9.eE+-]+)\).*", n)
+        if mm:
+            f["adaptive_thr"] = mm.group(1); continue
+        mm = re.fullmatch(r"im\.(color_mode|color_depth|exr_codec|tiff_codec)='(\w+)'", n)
+        if mm:
+            f[{"color_mode": "fmt_color", "color_depth": "fmt_depth"}.get(mm.group(1), "fmt_codec")] = mm.group(2); continue
+        mm = re.fullmatch(r"im\.(quality|compression)=(\d+)", n)
+        if mm:
+            if mm.group(1) == "quality":
+                f["fmt_quality"] = int(mm.group(2))
+            else:
+                f["fmt_compression"] = mm.group(2)
+            continue
+        leftover.append(st)
+
+
+def _raw_blender_call(argv, cwd, notes):
+    """argv of one Blender call -> {fields, actions, exe} or raises ValueError."""
+    exe, args = argv[0], argv[1:]
+    f = {}
+    actions, colls, leftover, flags, after = [], {}, [], [], []
+    cur_s = cur_e = None
+    cur_j = 1
+    blend = None
+    i = 0
+
+    def absp(p):
+        if not p or p.startswith("//") or os.path.isabs(p) or not cwd:
+            return p
+        return os.path.normpath(os.path.join(cwd, p))
+    while i < len(args):
+        a = args[i]
+        nxt = args[i + 1] if i + 1 < len(args) else None
+        if a == "--":
+            after = args[i + 1:]; break
+        if a in ("-b", "--background"):
+            pass
+        elif a in ("-S", "--scene") and nxt is not None:
+            f["scene_name"] = nxt; i += 1
+        elif a in ("-E", "--engine") and nxt is not None:
+            eng = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH"}.get(nxt.upper(), nxt.upper())
+            if eng in ("CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"):
+                f["engine"] = eng
+            else:
+                flags += [a, nxt]
+            i += 1
+        elif a in ("-F", "--render-format") and nxt is not None:
+            fmt = nxt.upper()
+            if fmt in ("PNG", "JPEG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "FFMPEG", "WEBP", "TIFF", "AVIF"):
+                f["format_override"] = fmt
+            else:
+                flags += [a, nxt]
+            i += 1
+        elif a in ("-o", "--render-output") and nxt is not None:
+            f["_out"] = absp(nxt); i += 1
+        elif a in ("-s", "--frame-start") and nxt is not None:
+            cur_s = int(nxt); i += 1
+        elif a in ("-e", "--frame-end") and nxt is not None:
+            cur_e = int(nxt); i += 1
+        elif a in ("-j", "--frame-jump") and nxt is not None:
+            cur_j = max(1, int(nxt)); i += 1
+        elif a in ("-a", "--render-anim"):
+            actions.append({"s": cur_s, "e": cur_e, "j": cur_j, "colls": dict(colls)})
+        elif a in ("-f", "--render-frame") and nxt is not None:
+            if not re.fullmatch(r"-?\d+", nxt):
+                raise ValueError(f"-f {nxt}: frame lists / ranges are not supported - use -s / -e")
+            actions.append({"s": int(nxt), "e": int(nxt), "j": 1, "colls": dict(colls), "single": True}); i += 1
+        elif a in ("-P", "--python") and nxt is not None:
+            if f.get("script_path"):
+                raise ValueError("more than one -P script in one call")
+            f["script_path"] = absp(nxt); i += 1
+        elif a == "--python-expr" and nxt is not None:
+            _raw_read_expr(nxt, f, colls, leftover); i += 1
+        elif a == "--factory-startup":
+            notes.append("--factory-startup: that is the global FACTORY-STARTUP checkbox at the top (not changed)")
+        elif a.lower().endswith(".blend") and not a.startswith("-") and blend is None:
+            blend = absp(a)
+        elif a in ("-t", "--threads") and nxt is not None:
+            flags += [a, nxt]; i += 1
+        else:
+            flags.append(a)
+        i += 1
+    if not blend:
+        raise ValueError("no .blend file in this Blender call")
+    if not actions:
+        raise ValueError("this Blender call renders nothing (no -a / -f)")
+    f["blend_path"] = blend
+    if flags:
+        f["extra_args"] = " ".join(f'"{x}"' if " " in x else x for x in flags)
+    if after:
+        quoted = " ".join(f'"{x}"' if (" " in x or not x) else x for x in after)
+        if f.get("script_path"):
+            f["script_args"] = quoted
+        else:
+            f["extra_args"] = (f.get("extra_args", "") + " -- " + quoted).strip()
+    if leftover:
+        f["py_code"] = "\n".join(leftover)
+    return {"fields": f, "actions": actions, "exe": exe}
+
+
+def _raw_call_to_job(call, notes):
+    f = dict(call["fields"])
+    acts = call["actions"]
+    out = f.pop("_out", None)
+    if out:
+        d, nm = split_out(out)
+        if out.startswith("//") and "/" not in out[2:] and "\\" not in out[2:]:
+            d, nm = "", out[2:]
+        elif out.startswith("//"):
+            d = out[:max(out.rfind("/"), out.rfind("\\"))]
+            nm = out[len(d) + 1:]
+        if nm and "#" not in nm and (f.get("format_override") or "") != "FFMPEG":
+            nm += "####"            # keep Blender's own naming: name0001.png, not name_0001.png
+        f["out_dir"], f["out_name"] = d, nm
+    any_colls = any(a["colls"] for a in acts)
+    if len(acts) == 1 and not any_colls:
+        a = acts[0]
+        if a.get("single"):
+            f.update(render_mode="single", single_frame=a["s"])
+        elif a["s"] is None and a["e"] is None:
+            f["render_mode"] = "scene"
+        else:
+            if a["s"] is None or a["e"] is None:
+                notes.append("only one of -s / -e was given - check START / END")
+            f.update(render_mode="anim", frame_start=a["s"] if a["s"] is not None else 1,
+                     frame_end=a["e"] if a["e"] is not None else (a["s"] or 1), frame_step=a["j"])
+            f["keep_range"] = True
+    else:
+        stages = []
+        for a in acts:
+            if a["s"] is None or a["e"] is None:
+                raise ValueError("several renders in one call need -s and -e for each of them")
+            if a["j"] != 1:
+                raise ValueError("-j (step) with several renders in one call is not supported")
+            on = [n for n, v in a["colls"].items() if v]
+            off = [n for n, v in a["colls"].items() if not v]
+            stages.append({"start": a["s"], "end": a["e"], "on": on, "off": off})
+        f.update(render_mode="anim", stages=stages, frame_start=stages[0]["start"], frame_end=stages[-1]["end"], keep_range=True)
+    return f
+
+
+def parse_raw_command(text, shell):
+    """-> {"ok", "jobs": [fields], "notes": [...], "skipped": [...], "error"}"""
+    vars_, cwd, calls, notes, skipped = {}, None, [], [], []
+    try:
+        for st in _raw_split_statements(text or "", shell):
+            low = st.lower()
+            if low.startswith(("#", "rem ", "::")) or low == "rem":
+                continue
+            if RAW_LOOP_RE.search(st):
+                raise ValueError(f"loops / functions can't be converted ({st[:40]}...) - keep it as RAW")
+            if re.match(r"^(if|elseif|else)\b", low):
+                skipped.append(st[:70]); continue
+            if shell == "ps":
+                m = re.match(r"^\$([A-Za-z_]\w*)\s*=\s*(.+)$", st, re.S)
+                if m:
+                    toks = _raw_tokens(m.group(2), vars_, "ps")
+                    vars_[m.group(1).lower()] = " ".join(toks); continue
+            else:
+                m = re.match(r'^set\s+"?(\w+)=(.*?)"?$', st, re.I)
+                if m:
+                    vars_[m.group(1).lower()] = _raw_expand(m.group(2), vars_, "cmd"); continue
+            toks = _raw_tokens(st, vars_, shell)
+            if toks and toks[0] == "&":
+                toks = toks[1:]
+            if not toks:
+                continue
+            head = toks[0].lower()
+            if head in ("cd", "chdir", "set-location", "sl"):
+                rest = [t for t in toks[1:] if t.lower() != "/d"]
+                if rest:
+                    cwd = rest[0] if os.path.isabs(rest[0]) or not cwd else os.path.join(cwd, rest[0])
+                continue
+            base = ntpath.basename(head)
+            if base in ("blender", "blender.exe") or base.endswith("blender.exe"):
+                calls.append(_raw_blender_call(toks, cwd, notes)); continue
+            if head in RAW_SKIP_WORDS or head.startswith("write-"):
+                skipped.append(st[:70])
+                if head in ("shutdown", "rundll32"):
+                    notes.append("sleep / shutdown after the render: use AFTER DONE at the top instead")
+                continue
+            skipped.append(st[:70])
+            notes.append(f"not a Blender call, NOT converted: {st[:60]}")
+        if not calls:
+            raise ValueError("no Blender call found in this command")
+        jobs = [_raw_call_to_job(c, notes) for c in calls]
+        exes = {c["exe"] for c in calls}
+        cur = resolve_exe(STATE.get("blender_exe", ""))
+        for e in exes:
+            if e.lower() not in ("blender", "blender.exe") and os.path.normcase(resolve_exe(e)) != os.path.normcase(cur or ""):
+                notes.append(f"the command uses {e} - the tool will use the BLENDER picked at the top ({STATE.get('blender_exe')})")
+        for jf in jobs:
+            if not os.path.exists(jf["blend_path"]):
+                notes.append(f"FILE NOT FOUND on this PC: {jf['blend_path']}")
+            if jf.get("script_path") and not os.path.exists(jf["script_path"]):
+                notes.append(f"SCRIPT NOT FOUND on this PC: {jf['script_path']}")
+        return {"ok": True, "jobs": jobs, "notes": list(dict.fromkeys(notes)), "skipped": skipped}
+    except (ValueError, IndexError) as e:
+        return {"ok": False, "error": str(e), "jobs": [], "notes": notes, "skipped": skipped}
+
+
+def new_job_fields(blend_path):
+    """Default job dict (same as a dropped .blend)."""
+    return {
+        "id": uuid.uuid4().hex[:8], "blend_path": blend_path, "name": os.path.basename(blend_path),
+        "render_mode": "scene", "frame_start": 1, "frame_end": 250, "frame_step": 1, "single_frame": 1,
+        "scene_name": "", "scenes_list": [], "samples": 0, "scene_samples": 0, "output_path": "",
+        "out_dir": "", "out_name": "", "engine": "SCENE", "scene_engine": "", "res": "?", "format": "PNG",
+        "format_override": "SCENE", "skip_existing": False, "alpha": False, "fmt_quality": 0, "fmt_compression": "",
+        "fmt_depth": "", "fmt_codec": "", "fmt_color": "", "py_code": "", "persistent": "", "adaptive": "",
+        "adaptive_thr": "", "denoise": "", "blend_flags": {}, "extra_args": "", "stages": [], "script_path": "",
+        "script_args": "", "enabled": True, "status": "ready", "last_frame": None,
+    }
 
 
 LOCK_CLEAR = {
@@ -1744,6 +2145,48 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/browse":
             res = windows_browse(body.get("mode", "blend_multi"))
             self._send_json({"result": res})
+            return
+
+        if parsed.path in ("/api/raw/parse", "/api/raw/convert"):
+            jid = body.get("id")
+            with STATE_LOCK:
+                idx = next((i for i, j in enumerate(STATE["queue"]) if j["id"] == jid), -1)
+                src = dict(STATE["queue"][idx]) if idx >= 0 else None
+            if not src:
+                self._send_json({"ok": False, "error": "job not found"})
+                return
+            res = parse_raw_command(src.get("raw_cmd", ""), src.get("raw_shell") or "ps")
+            if parsed.path == "/api/raw/parse" or not res["ok"]:
+                self._send_json(res)
+                return
+            new_ids = []
+            with STATE_LOCK:
+                busy = src["id"] == STATE.get("active_job_id")
+                if not busy:
+                    sh = src.get("raw_shell") or "ps"
+                    made = []
+                    for jf in res["jobs"]:
+                        job = new_job_fields(jf["blend_path"])
+                        job.update({k: v for k, v in jf.items()})
+                        job["from_raw"] = True
+                        job["enabled"] = src.get("enabled", True)
+                        job["raw_shell"] = sh
+                        job["output_path"] = resolve_output(job)
+                        job["raw_cmd"] = fmt_cmd(build_command(STATE["blender_exe"], job), sh)   # switch MODE back to RAW = this job as a command
+                        made.append(job)
+                        new_ids.append(job["id"])
+                    i2 = next((i for i, j in enumerate(STATE["queue"]) if j["id"] == jid), -1)
+                    if i2 >= 0:
+                        STATE["queue"][i2:i2 + 1] = made
+            if busy:
+                self._send_json({"ok": False, "error": "this job is rendering right now"})
+                return
+            save_config()
+            push_state()
+            push_log(f"[RAW] converted into {len(new_ids)} job(s)", "ok")
+            for nid in new_ids:
+                threading.Thread(target=probe_blend, args=(nid,), daemon=True).start()
+            self._send_json({"ok": True, "ids": new_ids})
             return
 
         if parsed.path == "/api/queue/add_raw":

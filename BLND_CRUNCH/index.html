@@ -500,6 +500,12 @@
   }
   .drop-overlay small { display: block; font-size: 11px; letter-spacing: 1px; color: var(--muted); margin-top: 10px; }
 
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; z-index: 2000; }
+  .modal-bg.on { display: flex; }
+  .modal-box { background: #101015; border: 1px solid var(--orange); width: min(900px, 92vw); max-height: 82vh; display: flex; flex-direction: column; }
+  .modal-title { padding: 8px 12px; color: var(--orange-hi); letter-spacing: 1px; border-bottom: 1px solid #2a2a33; font-weight: 700; }
+  .modal-body { margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-family: inherit; font-size: 0.85em; color: var(--text); flex: 1; }
+  .modal-btns { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid #2a2a33; }
   .toast {
     position: fixed;
     bottom: 14px;
@@ -647,6 +653,16 @@
 </div>
 
 <div class="toast" id="toast">COPIED!</div>
+<div class="modal-bg" id="rawModal" onclick="if(event.target===this)closeRawModal()">
+  <div class="modal-box">
+    <div class="modal-title" id="rawModalTitle">CONVERT RAW COMMAND</div>
+    <pre class="modal-body" id="rawModalBody"></pre>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="closeRawModal()">CANCEL</button>
+      <button class="btn btn-sm btn-blue" id="rawModalOk" onclick="rawConvertApply()">CONVERT</button>
+    </div>
+  </div>
+</div>
 <div class="drop-overlay" id="dropOverlay"><div>&#8681; DROP .BLEND FILES &#8681;<small>files are located on disk by name, size and date</small></div></div>
 
 <script>
@@ -1372,6 +1388,7 @@ function rawGrid(j) {
         <span class="field-lbl">LABEL:</span>
         <input type="text" class="name-inp" value="${e(j.name)}" onchange="updJob('${j.id}', {name: this.value})" />
       </div>
+      <button class="btn btn-sm btn-blue" onclick="rawConvert('${j.id}')" title="Read this command and turn every Blender call in it into a normal job (fields filled, the rest kept as EXTRA PYTHON / FLAGS). You see what was recognised before anything changes">CONVERT TO JOB</button>
       <button class="btn btn-sm" onclick="fillRaw('${j.id}')" title="Start from the command this job would run with the normal settings (the .blend path, scene, output...)">FILL FROM SETTINGS</button>
       <button class="btn btn-sm" onclick="updJob('${j.id}', {raw_cmd: ''})" title="Empty the command box">CLEAR</button>
       <div class="field-grp" style="flex-basis:100%;">
@@ -1386,6 +1403,60 @@ async function fillRaw(id) {
   await updJob(id, { raw_cmd: text });
   showToast(text ? 'FILLED FROM SETTINGS' : 'NO .BLEND ON THIS JOB - PASTE A COMMAND');
 }
+// ---- RAW -> JOB converter ----
+let rawModalId = null;
+function closeRawModal() { document.getElementById('rawModal').classList.remove('on'); rawModalId = null; }
+async function rawConvert(id) {
+  const ta = document.querySelector(`textarea.raw-inp`);   // save what is typed before reading it
+  const j = (appState.queue || []).find(q => q.id === id);
+  if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') {
+    await updJob(id, { raw_cmd: document.activeElement.value });
+  }
+  const r = await api('/api/raw/parse', { id });
+  const L = [];
+  if (!r.ok) {
+    L.push('CAN\'T CONVERT: ' + r.error, '', 'The job stays RAW and keeps working as it is.');
+  } else {
+    const modeTxt = x => x.stages && x.stages.length ? `STAGES (${x.stages.length}): ` + x.stages.map(s => `${s.start}-${s.end}` + (s.on.length || s.off.length ? ` [${s.on.map(n => '+' + n).concat(s.off.map(n => '-' + n)).join(' ')}]` : '')).join(', ')
+      : x.render_mode === 'single' ? `1 FRAME: ${x.single_frame}` : x.render_mode === 'anim' ? `CUSTOM RANGE: ${x.frame_start}-${x.frame_end}${x.frame_step > 1 ? ' step ' + x.frame_step : ''}` : 'SCENE DEFAULT (frames from the .blend)';
+    r.jobs.forEach((x, k) => {
+      L.push(`JOB ${k + 1}: ${x.blend_path}`);
+      L.push(`   MODE   ${modeTxt(x)}`);
+      if (x.scene_name) L.push(`   SCENE  ${x.scene_name}`);
+      if (x.engine) L.push(`   ENGINE ${x.engine}`);
+      if (x.format_override) L.push(`   FORMAT ${x.format_override}`);
+      if (x.out_dir || x.out_name) L.push(`   OUT    ${x.out_dir || '(next to .blend)'}  NAME ${x.out_name || '(frame numbers)'}`);
+      const fl = [];
+      if (x.samples) fl.push('samples ' + x.samples);
+      if (x.skip_existing) fl.push('skip existing');
+      if (x.alpha) fl.push('alpha');
+      ['persistent', 'adaptive', 'denoise'].forEach(k2 => x[k2] && fl.push(k2 + ' ' + x[k2]));
+      if (x.adaptive_thr) fl.push('noise thr ' + x.adaptive_thr);
+      ['fmt_color', 'fmt_depth', 'fmt_codec'].forEach(k2 => x[k2] && fl.push(k2.replace('fmt_', '') + ' ' + x[k2]));
+      if (x.fmt_quality) fl.push('quality ' + x.fmt_quality);
+      if (fl.length) L.push(`   SET    ${fl.join(', ')}`);
+      if (x.script_path) L.push(`   SCRIPT ${x.script_path}${x.script_args ? '   ARGS ' + x.script_args : ''}`);
+      if (x.extra_args) L.push(`   FLAGS  ${x.extra_args}  (kept as is)`);
+      if (x.py_code) L.push(`   EXTRA PYTHON (kept as is):\n      ` + x.py_code.split('\n').join('\n      '));
+      L.push('');
+    });
+    if (r.skipped && r.skipped.length) L.push('SKIPPED LINES (the tool does this itself): ' + r.skipped.length, ...r.skipped.map(x => '   ' + x), '');
+    if (r.notes && r.notes.length) L.push('NOTES:', ...r.notes.map(x => '   ! ' + x));
+  }
+  document.getElementById('rawModalTitle').textContent = r.ok ? `CONVERT RAW COMMAND -> ${r.jobs.length} JOB(S)` : 'CONVERT RAW COMMAND';
+  document.getElementById('rawModalBody').textContent = L.join('\n');
+  document.getElementById('rawModalOk').style.display = r.ok ? '' : 'none';
+  rawModalId = id;
+  document.getElementById('rawModal').classList.add('on');
+}
+async function rawConvertApply() {
+  const id = rawModalId;
+  closeRawModal();
+  if (!id) return;
+  const r = await api('/api/raw/convert', { id });
+  showToast(r.ok ? `CONVERTED INTO ${r.ids.length} JOB(S)` : 'CONVERT FAILED: ' + r.error);
+}
+
 async function addRawJob() {
   await api('/api/queue/add_raw', {});
   showToast('RAW JOB ADDED - PASTE YOUR COMMAND');

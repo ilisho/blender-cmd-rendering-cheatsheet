@@ -1,6 +1,11 @@
-BLND//CRUNCH v0.8.1 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.0 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.0: CONVERT TO JOB in RAW mode - reads a CMD / PowerShell command or a small script ($variables,
+        set, cd, several Blender calls) and turns every Blender call into a normal job: file, scene, engine,
+        format, output, frames, -P script + args, samples / alpha / skip etc. go into fields, collection
+        switches between several -a renders become STAGES, everything else stays as EXTRA PYTHON / FLAGS.
+        Shows what it recognised before changing anything; loops / functions are left as RAW.
 v0.8.1: review fixes - config.json is written atomically (a power cut mid-save can no longer wipe the
         queue); RAW + CMD keeps quotes / paths with spaces; READ FILE no longer un-pauses a paused job or
         resets a custom frame range; no double start; names / paths read from a .blend can no longer
@@ -65,6 +70,7 @@ FEATURES:
 - LOCK TO .BLEND: one click and the job renders exactly as saved in the .blend - all fields go grey and
   show the file's values. Unlock and your own values are back. RESET TO FILE throws your changes away
   and refills every field from the .blend.
+- CONVERT TO JOB (RAW jobs): turns the pasted command into normal job(s), shows a summary first.
 - RAW / FREEHAND: MODE -> RAW / FREEHAND (or "+ RAW JOB" for a job without a .blend). Paste any
   command; SHELL picks PowerShell (multi-line scripts, & { ... }, $variables) or CMD. FILL FROM
   SETTINGS starts from the command the normal settings would make. No auto-resume / resume for RAW.
