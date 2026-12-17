@@ -1161,6 +1161,7 @@ function renderProgress() {
   else if (p.frames_done && !p.frames_total) txt = `STOPPED // ${p.frames_done} DONE`;
   else if (p.frames_done) txt = `STOPPED // ${p.frames_done}/${p.frames_total} // ${pct.toFixed(1)}%`;
   else txt = 'IDLE // 0.0%';
+  if (isRunning && p.sample_total) txt += ` // SMP ${p.sample_now}/${p.sample_total}${p.tile ? ` // TILE ${p.tile}` : ''}`;
   document.getElementById('progText').innerHTML = `<span>${txt}</span>`;
 
   document.getElementById('stJob').textContent = p.job_count ? `${p.job_index}/${p.job_count}` : '-';

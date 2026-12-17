@@ -1679,7 +1679,9 @@ FILE_FRAME_RE = re.compile(r"(\d+)(?:\.\w+)?\W*$")           # frame number at t
 SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
 SKIP_RE = re.compile(r"skipping existing frame", re.I)
 APPEND_RE = re.compile(r"Append frame\s+(-?\d+)")          # FFMPEG video output
-SAMPLE_RE = re.compile(r"(?:Sample|Rendering)\s+(\d+)\s*/\s*(\d+)")  # Cycles "Sample 5/128", EEVEE "Rendering 5 / 64 samples"
+SAMPLE_RE = re.compile(r"Sample\s+(\d+)\s*/\s*(\d+)")                          # Cycles "Sample 5/128"
+SAMPLE_RE2 = re.compile(r"Rendering\s+(\d+)\s*/\s*(\d+)\s*samples", re.I)      # EEVEE "Rendering 5 / 64 samples"
+TILE_RE = re.compile(r"(?:Rendered|Rendering)\s+(\d+)\s*/\s*(\d+)\s+Tiles|Tile\s+(\d+)\s*/\s*(\d+)", re.I)
 SAVE_ERR_RE = re.compile(r"cannot save|Couldn't create directory|Unable to open .* for writing", re.I)
 RANGE_RE = re.compile(r"__BLND_RANGE__\s+(-?\d+)\s+(-?\d+)\s+(\d+)")
 
@@ -1695,6 +1697,9 @@ def new_progress(f_start, f_end, total):
         "frames_total": total,
         "frames_left": total,
         "frame_fraction": 0.0,  # sample progress of the current frame 0..1
+        "sample_now": 0,        # live "Sample a/b" of the frame being rendered (0 = nothing seen yet)
+        "sample_total": 0,
+        "tile": "",             # live "2/4" when Cycles renders in tiles (4K+)
         "percent": 0.0,
         "elapsed_sec": 0.0,
         "avg_sec": 0.0,
@@ -1911,7 +1916,7 @@ def render_worker():
                     continue
 
                 m_fra = FRA_RE.search(line) or REND_FRAME_RE.search(line)
-                m_smp = SAMPLE_RE.search(line) if m_fra else None
+                m_smp = (SAMPLE_RE.search(line) or SAMPLE_RE2.search(line)) if m_fra else None
                 is_sample_spam = bool(m_smp) or ("Fra:" in line and "Remaining:" in line)
 
                 lvl = "info"
@@ -1935,10 +1940,17 @@ def render_worker():
                             cur_frame = cf
                             frame_t0 = time.time()
                             p["frame_fraction"] = 0.0
+                            p["sample_now"] = p["sample_total"] = 0
+                            p["tile"] = ""
                         p["current_frame"] = cf
                         if m_smp:
                             a_, b_ = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
                             p["frame_fraction"] = min(0.99, a_ / b_)
+                            p["sample_now"], p["sample_total"] = a_, b_
+                        m_tile = TILE_RE.search(line)
+                        if m_tile:
+                            g = m_tile.groups()
+                            p["tile"] = f"{g[0] or g[2]}/{g[1] or g[3]}"
 
                     if SKIP_RE.search(line):
                         # Frame already on disk -> counts as done, but not in the average
@@ -1982,6 +1994,8 @@ def render_worker():
                         if fr is not None:
                             job["resume_at"] = fr + f_step   # where PAUSE / power-cut recovery continues
                         p["frame_fraction"] = 0.0
+                        p["sample_now"] = p["sample_total"] = 0
+                        p["tile"] = ""
                         frame_t0 = time.time()   # next frame's timer starts now
                         important = True
 
