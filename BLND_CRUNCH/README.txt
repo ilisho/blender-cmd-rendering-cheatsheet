@@ -1,6 +1,11 @@
-BLND//CRUNCH v0.9.0 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.1 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.1: fixes on top of the first 0.9.0 build: RAW progress bar is honest (real totals from the
+        command, TOTAL UNKNOWN instead of a fake 1 frame / 100%, overlapping ranges, live SMP a/b
+        and TILE x/y in the bar), tiled renders no longer confuse the frame %, shell hint (PS text
+        while SHELL is CMD and the other way round) with a SWITCH button, converter handles
+        @' ... '@ | Set-Content scripts and refuses -s without -e, card buttons don't lose a click.
 v0.9.0: CONVERT TO JOB in RAW mode - reads a CMD / PowerShell command or a small script ($variables,
         set, cd, several Blender calls) and turns every Blender call into a normal job: file, scene, engine,
         format, output, frames, -P script + args, samples / alpha / skip etc. go into fields, collection
