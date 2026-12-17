@@ -1388,7 +1388,7 @@ function rawGrid(j) {
         <span class="field-lbl">LABEL:</span>
         <input type="text" class="name-inp" value="${e(j.name)}" onchange="updJob('${j.id}', {name: this.value})" />
       </div>
-      <button class="btn btn-sm btn-blue" onclick="rawConvert('${j.id}')" title="Read this command and turn every Blender call in it into a normal job (fields filled, the rest kept as EXTRA PYTHON / FLAGS). You see what was recognised before anything changes">CONVERT TO JOB</button>
+      <button class="btn btn-sm btn-blue" onclick="rawConvert('${j.id}', this)" title="Read this command and turn every Blender call in it into a normal job (fields filled, the rest kept as EXTRA PYTHON / FLAGS). You see what was recognised before anything changes">CONVERT TO JOB</button>
       <button class="btn btn-sm" onclick="fillRaw('${j.id}')" title="Start from the command this job would run with the normal settings (the .blend path, scene, output...)">FILL FROM SETTINGS</button>
       <button class="btn btn-sm" onclick="updJob('${j.id}', {raw_cmd: ''})" title="Empty the command box">CLEAR</button>
       <div class="field-grp" style="flex-basis:100%;">
@@ -1404,15 +1404,14 @@ async function fillRaw(id) {
   showToast(text ? 'FILLED FROM SETTINGS' : 'NO .BLEND ON THIS JOB - PASTE A COMMAND');
 }
 // ---- RAW -> JOB converter ----
-let rawModalId = null;
+let rawModalId = null, rawModalCmd = null;
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeRawModal(); });
 function closeRawModal() { document.getElementById('rawModal').classList.remove('on'); rawModalId = null; }
-async function rawConvert(id) {
-  const ta = document.querySelector(`textarea.raw-inp`);   // save what is typed before reading it
-  const j = (appState.queue || []).find(q => q.id === id);
-  if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') {
-    await updJob(id, { raw_cmd: document.activeElement.value });
-  }
-  const r = await api('/api/raw/parse', { id });
+async function rawConvert(id, btn) {
+  const card = btn && btn.closest('.job-card');
+  const ta = card && card.querySelector('textarea.raw-inp');
+  rawModalCmd = ta ? ta.value : null;      // read exactly the text that is on screen now
+  const r = await api('/api/raw/parse', rawModalCmd === null ? { id } : { id, raw_cmd: rawModalCmd });
   const L = [];
   if (!r.ok) {
     L.push('CAN\'T CONVERT: ' + r.error, '', 'The job stays RAW and keeps working as it is.');
@@ -1450,10 +1449,10 @@ async function rawConvert(id) {
   document.getElementById('rawModal').classList.add('on');
 }
 async function rawConvertApply() {
-  const id = rawModalId;
+  const id = rawModalId, cmd = rawModalCmd;
   closeRawModal();
   if (!id) return;
-  const r = await api('/api/raw/convert', { id });
+  const r = await api('/api/raw/convert', cmd === null ? { id } : { id, raw_cmd: cmd });
   showToast(r.ok ? `CONVERTED INTO ${r.ids.length} JOB(S)` : 'CONVERT FAILED: ' + r.error);
 }
 

@@ -6,6 +6,8 @@ v0.9.0: CONVERT TO JOB in RAW mode - reads a CMD / PowerShell command or a small
         format, output, frames, -P script + args, samples / alpha / skip etc. go into fields, collection
         switches between several -a renders become STAGES, everything else stays as EXTRA PYTHON / FLAGS.
         Shows what it recognised before changing anything; loops / functions are left as RAW.
+        If it can't be sure the job would do the same as the command (computed $variables, options
+        after -a, a render inside if / else, relative frames) it says why and leaves the job RAW.
 v0.8.1: review fixes - config.json is written atomically (a power cut mid-save can no longer wipe the
         queue); RAW + CMD keeps quotes / paths with spaces; READ FILE no longer un-pauses a paused job or
         resets a custom frame range; no double start; names / paths read from a .blend can no longer
