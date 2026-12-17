@@ -1796,6 +1796,8 @@ def render_worker():
             push_log(f"[ERROR] .blend file not found: {job['blend_path']}", "err")
             push_state()
             continue
+        # outside the lock: it reads the command and may touch the disk (checking paths can be slow)
+        raw_info = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps") if is_raw else None
         with STATE_LOCK:
             resume_at = job.get("resume_at") if job.get("status") == "paused" else None
             if resume_at is None:
@@ -1812,7 +1814,7 @@ def render_worker():
             f_step = 1 if is_single else max(1, int(job.get("frame_step", 1)))
             total_frames = 1 if is_single else max(1, ((f_end - f_start) // f_step) + 1)
             if is_raw:
-                f_start, f_end, total_frames = raw_frame_info(job.get("raw_cmd", ""), job.get("raw_shell") or "ps")
+                f_start, f_end, total_frames = raw_info
                 f_step = 1
             has_stages = bool(job_stages(job)) and not is_raw and not job.get("lock")
             if has_stages:
@@ -1897,7 +1899,7 @@ def render_worker():
                 m_rng = RANGE_RE.search(line)
                 if m_rng:
                     rs, re_, rj = int(m_rng.group(1)), int(m_rng.group(2)), max(1, int(m_rng.group(3)))
-                    if resume_from is None:   # first run: real range from the .blend
+                    if resume_from is None and not (is_raw and total_frames):   # first run: real range from the .blend
                         f_start, f_end, f_step = rs, re_, rj
                         total_frames = max(1, ((f_end - f_start) // f_step) + 1)
                         with STATE_LOCK:
@@ -1947,10 +1949,13 @@ def render_worker():
                                 fr = int(m_num[0])
                             except ValueError:
                                 pass
+                        key = fr
                         if fr is None:
-                            fr = -1_000_000 - len(done_set)
-                        done_set.add(fr)
-                        if fr > -1_000_000:
+                            key = -1_000_000 - len(done_set)
+                        elif is_raw and fr in done_set:
+                            key = ("dup", len(done_set))      # the same frame, skipped again by a later call
+                        done_set.add(key)
+                        if fr is not None:
                             job["last_frame"] = fr
                             job["resume_at"] = fr + f_step
                         p["frames_skipped"] += 1
@@ -1965,6 +1970,10 @@ def render_worker():
                             fr = int(m_ff.group(1)) if m_ff else None
                         if fr not in done_set:
                             done_set.add(fr)
+                            if frame_t0 is not None:
+                                render_times.append(time.time() - frame_t0)
+                        elif is_raw:
+                            done_set.add(("dup", len(done_set)))      # the same frame, rendered again by a later call
                             if frame_t0 is not None:
                                 render_times.append(time.time() - frame_t0)
                         if m_sav:

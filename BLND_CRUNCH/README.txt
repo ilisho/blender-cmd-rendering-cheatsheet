@@ -11,7 +11,8 @@ v0.9.0: CONVERT TO JOB in RAW mode - reads a CMD / PowerShell command or a small
         RAW also warns when the text looks like a command for the other shell (PowerShell text
         while SHELL is CMD, or the other way round) and offers a SWITCH button; nothing switches by itself.
         RAW progress: a command without -s / -e / -f renders the .blend's own range, so the bar shows
-        frames done with TOTAL UNKNOWN (it used to say 1 frame / 100%).
+        frames done with TOTAL UNKNOWN (it used to say 1 frame / 100%); overlapping ranges in one
+        command are counted per render, so the bar reaches 100%.
 v0.8.1: review fixes - config.json is written atomically (a power cut mid-save can no longer wipe the
         queue); RAW + CMD keeps quotes / paths with spaces; READ FILE no longer un-pauses a paused job or
         resets a custom frame range; no double start; names / paths read from a .blend can no longer
