@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.9.12 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.13 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.13: RAW jobs: no more NOT PROBED YET chip; the command line shows RUNS IN: CMD / POWERSHELL instead
+         of the CMD | PS switch, and one COPY button copies the command exactly as typed.
+         Slow frames (10 s or more) get a log line at 25 / 50 / 75 % of their samples.
 v0.9.12: CHIPTUNE: a new, happier tune - fast chip drum'n'bass in a major key; it loops without a seam.
 v0.9.11: CHIPTUNE is a real tune now: keygen-style chip drum'n'bass with glitches, made by a small
          tracker inside the page (no sound files, nothing downloaded).

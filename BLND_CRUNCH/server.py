@@ -2035,6 +2035,7 @@ def render_worker():
 
             cur_frame = None
             frame_t0 = None
+            smp_marks = set()                  # 25 / 50 / 75 % of the samples of the current frame, not logged yet
             save_error = False
 
             for raw_line in proc.stdout:
@@ -2078,6 +2079,7 @@ def render_worker():
                     push_log(line, lvl)
 
                 important = False
+                smp_log = None
                 with STATE_LOCK:
                     p = STATE["progress"]
                     if m_fra:
@@ -2088,11 +2090,19 @@ def render_worker():
                             p["frame_fraction"] = 0.0
                             p["sample_now"] = p["sample_total"] = 0
                             p["tile"] = ""
+                            smp_marks = {25, 50, 75}
                         p["current_frame"] = cf
                         if m_smp:
                             a_, b_ = int(m_smp.group(1)), max(1, int(m_smp.group(2)))
                             p["frame_fraction"] = min(0.99, a_ / b_)
                             p["sample_now"], p["sample_total"] = a_, b_
+                            # one short log line at 25 / 50 / 75 % of the samples - only for frames that take
+                            # 10 s or more (judged by how fast the samples go), so quick renders don't fill the log
+                            hit = [m for m in smp_marks if a_ * 100 >= m * b_]
+                            if hit:
+                                smp_marks.difference_update(hit)
+                                if b_ >= 16 and frame_t0 and (time.time() - frame_t0) * b_ / a_ >= 10:
+                                    smp_log = f"   frame {cf}: samples {a_}/{b_} ({max(hit)}%), {int(time.time() - frame_t0)}s so far"
                         m_tile = TILE_RE.search(line)
                         if m_tile:
                             g = m_tile.groups()
@@ -2143,6 +2153,7 @@ def render_worker():
                         p["sample_now"] = p["sample_total"] = 0
                         p["tile"] = ""
                         frame_t0 = time.time()   # next frame's timer starts now
+                        smp_marks = {25, 50, 75}
                         important = True
 
                     recalc_progress(p, done_set, render_times, job_start_ts)
@@ -2153,6 +2164,8 @@ def render_worker():
                             tg_marks.difference_update(hit)
                             eta = f", about {tg_dur(p['eta_sec'])} left" if (p.get("eta_sec") or 0) >= 60 else ""
                             tg_msg = f"{tg_pc()}: {{name}} is {max(hit)}% done - {p['frames_done']}/{p['frames_total']} frames{eta}."
+                if smp_log:
+                    push_log(smp_log, "info")
                 if tg_msg:
                     tg_send(tg_msg.replace("{name}", tg_job_label(job, job_index, job_count)))
                 push_state(force=important)

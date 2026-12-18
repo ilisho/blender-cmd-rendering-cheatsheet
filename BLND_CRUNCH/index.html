@@ -1789,14 +1789,14 @@ function renderState(st) {
             <span class="badge ${bClass}" title="${j.status === 'paused' ? 'Paused - LAUNCH / RESUME continues from this frame. RESET starts over.' : ''}">${j.status === 'paused' ? `PAUSED @ ${j.resume_at ?? '?'}` : j.status}</span>
             <span class="job-name">${esc(j.name)}</span>
             <span class="job-path" title="${esc(j.blend_path)}">${esc(j.blend_path)}</span>
-            <span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>
+            ${j.render_mode === 'raw' && !(j.res && j.res !== '?') ? '' : `<span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>`}
           </div>
           <div style="display:flex;gap:4px;">
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm ${locked ? 'btn-red' : ''}" onclick="updJob('${j.id}', {lock: ${!locked}})" title="${locked ? 'LOCKED: renders 100% as saved in the .blend, every field is ignored (your values are kept). Click to unlock and edit.' : 'Lock this job to the .blend: render exactly as saved in the file, ignore every field below. Your values are kept for when you unlock.'}">${locked ? '&#128274; LOCKED TO .BLEND' : '&#128275; LOCK TO .BLEND'}</button>`}
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" ${locked ? 'disabled' : ''} title="Throw away your changes on this job and refill every field with the .blend's own values">RESET TO FILE</button>`}
             ${j.render_mode === 'raw' && !j.blend_path ? '' : `<button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>`}
-            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
-            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>
+            ${j.render_mode === 'raw' ? `<button class="btn btn-sm" onclick="copyCmd('${j.id}', '${(j.raw_shell || 'ps') === 'cmd' ? 'cmd' : 'ps'}')" title="Copy the command exactly as typed">COPY</button>` : `<button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
+            <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>`}
             ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})" title="Render this job again from the start (forgets the paused position)">RESET</button>` : ''}
             <button class="btn btn-sm" onclick="reorderJob('${j.id}', -1)" ${idx === 0 ? 'disabled' : ''} title="Move up in the queue">▲</button>
             <button class="btn btn-sm" onclick="reorderJob('${j.id}', 1)" ${idx === st.queue.length - 1 ? 'disabled' : ''} title="Move down in the queue">▼</button>
@@ -1875,9 +1875,11 @@ function renderState(st) {
           ${stagesBox(j)}
         </div>
 </fieldset>`}
-        <div class="cmd-preview" title="The exact command for this job. Click CMD / PS to switch; the CMD / PS buttons above copy it">
+        ${j.render_mode === 'raw' ? `<div class="cmd-preview" title="Your command, run exactly as typed. Which shell runs it is set by SHELL above">
+          <span class="shell-sw"><b class="on">RUNS IN: ${(j.raw_shell || 'ps') === 'cmd' ? 'CMD' : 'POWERSHELL'}</b> &gt;</span>
+          ${esc(j.cmd_preview || '')}</div>` : `<div class="cmd-preview" title="The exact command for this job. Click CMD / PS to switch; the CMD / PS buttons above copy it">
           <span class="shell-sw"><b class="${previewShell === 'cmd' ? 'on' : ''}" onclick="setPreviewShell('cmd')">CMD</b>|<b class="${previewShell === 'ps' ? 'on' : ''}" onclick="setPreviewShell('ps')">PS</b> &gt;</span>
-          ${esc(previewShell === 'ps' ? (j.cmd_preview_ps || '') : (j.cmd_preview || ''))}</div>
+          ${esc(previewShell === 'ps' ? (j.cmd_preview_ps || '') : (j.cmd_preview || ''))}</div>`}
       </div>`;
   }).join('') + `<div class="empty-state" style="padding:10px;margin-top:8px;">+ drag more .blend files anywhere into this window, or use [+ ADD .BLEND FILES] / [&#8681; DROP ZONE]</div>`;
 }
