@@ -71,7 +71,7 @@ Rules:
 | `persistent`, `adaptive`, `denoise` | `""` / `"on"` / `"off"` | Persistent data, adaptive sampling (noise threshold), denoising. `""` keeps the file's setting. |
 | `adaptive_thr` | text, e.g. `"0.01"` | Noise threshold for adaptive sampling. |
 | `py_code` | text | Python run inside Blender right before the render, after all settings above. |
-| `script_path`, `script_args` | text | A `.py` file run with `-P`, and its arguments (they go after `--`). |
+| `script_path`, `script_args` | text | A `.py` file run with `-P`, and its arguments (they go after `--`). Several scripts: full paths separated by `;`, run in that order. |
 | `extra_args` | text | Extra Blender command-line arguments. |
 | `stages` | list | Frame ranges with their own collections, see below. |
 | `preview` | true / false | Preview quality, see below. |

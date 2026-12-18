@@ -5,6 +5,10 @@ v0.9.15: RECIPES: save a job's settings (no paths) and put them on any other job
          save the whole queue and LOAD it later. Recipes are files in the "recipes" folder (never sent to git):
          copy them to another PC to share. PREVIEW switch on a job: smaller picture, fewer samples, frames
          go to a _preview subfolder so full-quality frames are never overwritten.
+         Jobs that render into the same folder say so; a red note when two jobs write the same frame files.
+         Before a render continues (SKIP EXISTING, RESUME, after a crash) the last frame files are checked:
+         an empty or cut-off one is kept as *.broken and rendered again instead of being skipped.
+         SCRIPT (-P) takes several .py files, separated by ; - they run in that order (the + button adds one).
 v0.9.14: IMPORT / EXPORT: the queue as text. EXPORT copies it; IMPORT reads it back (also after an AI
          assistant edited it) or reads plain Blender commands, and shows every command before adding.
          AGENT_GUIDE.md: give this file to an AI assistant so it writes jobs the tool accepts.

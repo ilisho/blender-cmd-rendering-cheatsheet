@@ -404,9 +404,83 @@ def push_state(force=True):
     broadcast("state", data)
 
 
+_FOLDER_CACHE = {}
+
+
+def _job_out_key(job):
+    """(output folder, file name pattern) of a job, lower-case; ('', '') = unknown. RAW commands are cached."""
+    if job.get("render_mode") == "raw":
+        key = (job.get("raw_cmd") or "", job.get("raw_shell") or "ps")
+        if key not in _FOLDER_CACHE:
+            if len(_FOLDER_CACHE) > 200:
+                _FOLDER_CACHE.clear()
+            _FOLDER_CACHE[key] = job_folders(job)[1]
+        return _FOLDER_CACHE[key].lower(), None
+    folder = job_folders(job)[1]
+    out = "" if job.get("lock") else resolve_output(job)
+    name = ntpath.basename(out) if out else (job.get("blend_out_name") or "")
+    return folder.lower(), name.lower()
+
+
+def _job_frames(job):
+    """Set of frames a job renders, or None when it is not known (RAW, file not read yet, huge ranges)."""
+    if job.get("render_mode") == "raw":
+        return None
+    try:
+        st = [] if job.get("lock") else job_stages(job)
+        mode = "scene" if job.get("lock") else (job.get("render_mode") or "scene")
+        if st:
+            rng = [(x["start"], x["end"], 1) for x in st]
+        elif mode == "single":
+            rng = [(int(job.get("single_frame", 1)),) * 2 + (1,)]
+        elif mode == "anim" or job.get("probed"):
+            rng = [(int(job.get("frame_start", 1)), int(job.get("frame_end", 250)), max(1, int(job.get("frame_step", 1))))]
+        else:
+            return None
+        if sum(max(0, (b - a) // j + 1) for a, b, j in rng) > 200000:
+            return None
+        return set().union(*(range(a, b + 1, j) for a, b, j in rng))
+    except (TypeError, ValueError):
+        return None
+
+
+def out_sharing(queue):
+    """job id -> {"share": [names of other enabled jobs that write into the same folder],
+                  "clash": [names of those that also write the same frame files]}."""
+    groups = {}
+    for j in queue:
+        if not j.get("enabled", True):
+            continue
+        try:
+            folder, name = _job_out_key(j)
+        except Exception:
+            continue
+        if folder:
+            groups.setdefault(folder, []).append((j, name))
+    res = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        frames = {j["id"]: _job_frames(j) for j, _ in members}
+        for j, name in members:
+            share, clash = [], []
+            for k, kname in members:
+                if k is j:
+                    continue
+                a, b = frames[j["id"]], frames[k["id"]]
+                both = a is not None and b is not None and name is not None and name == kname and a & b
+                (clash if both else share).append(k.get("name") or "?")
+            res[j["id"]] = {"share": share[:6], "clash": clash[:6]}
+    return res
+
+
 def state_snapshot(now=None):
     """What the UI gets: settings, queue (with command previews), progress. Call under STATE_LOCK."""
     now = now or time.time()
+    try:
+        _share = out_sharing(STATE["queue"])
+    except Exception:
+        _share = {}
     if True:
         snap = {
             "blender_exe": STATE["blender_exe"],
@@ -418,7 +492,7 @@ def state_snapshot(now=None):
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
             "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps"),
-                           gen_cmd=_gen_cmd(j, "cmd"), gen_cmd_ps=_gen_cmd(j, "ps"))
+                           gen_cmd=_gen_cmd(j, "cmd"), gen_cmd_ps=_gen_cmd(j, "ps"), out_share=_share.get(j["id"]))
                       for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
@@ -1298,6 +1372,91 @@ def stage_info(job):
     return min(x["start"] for x in st), max(x["end"] for x in st), sum(x["end"] - x["start"] + 1 for x in st)
 
 
+MOVIE_EXT = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".ogv", ".mpg", ".mpeg", ".dv", ".flv")
+
+
+def frame_file_re(job):
+    """Regex for the frame files of a job in its output folder; group 1 = the frame number."""
+    out = "" if job.get("lock") else resolve_output(job)
+    base = ntpath.basename(out) if out else (job.get("blend_out_name") or "")
+    if "#" in base:
+        parts = re.split(r"#+", base, maxsplit=1)
+        body = re.escape(parts[0]) + r"(\d+)" + re.escape(parts[1].replace("#", ""))
+    else:
+        body = re.escape(base) + r"(\d+)"
+    return re.compile("^" + body + r"\.\w+$", re.I)
+
+
+def _frame_damaged(path, size, sizes_same_ext):
+    """'' if the frame file looks fine, else a short reason. Cheap checks only (no Blender)."""
+    if size == 0:
+        return "0 bytes"
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext in (".png", ".jpg", ".jpeg"):
+            with open(path, "rb") as f:
+                f.seek(max(0, size - 64))
+                tail = f.read()
+            if ext == ".png" and b"IEND" not in tail:
+                return "the PNG is cut off"
+            if ext != ".png" and b"\xff\xd9" not in tail:
+                return "the JPEG is cut off"
+    except OSError:
+        return ""
+    if len(sizes_same_ext) >= 3:
+        med = sorted(sizes_same_ext)[len(sizes_same_ext) // 2]
+        if size < med * 0.5:
+            return f"much smaller than the other frames ({size // 1024} KB, they are about {med // 1024} KB)"
+    return ""
+
+
+def heal_broken_frames(job, resume_from=None):
+    """Before continuing a render: look at the frame files that were being written when the last run
+    stopped (the two newest, and any empty file). A damaged one is renamed to *.broken, so it is rendered
+    again instead of being skipped. -> the frame to continue from (may be earlier than resume_from)."""
+    try:
+        folder = job_folders(job)[1]
+        if not folder or not os.path.isdir(folder):
+            return resume_from
+        rx = frame_file_re(job)
+        files = []
+        with os.scandir(folder) as it:
+            for e in it:
+                m = rx.match(e.name)
+                if m and e.is_file() and not e.name.lower().endswith(MOVIE_EXT):
+                    st = e.stat()
+                    files.append((int(m.group(1)), e.path, st.st_size, st.st_mtime))
+        if not files:
+            return resume_from
+        newest = sorted(files, key=lambda x: x[3])[-2:]
+        seen = job.setdefault("heal_seen", [])
+        for fr, path, size, mt in files:
+            is_new = (fr, path, size, mt) in newest
+            if size != 0 and not is_new:
+                continue
+            ext = os.path.splitext(path)[1].lower()
+            others = [x[2] for x in files if x[1] != path and x[2] > 0 and os.path.splitext(x[1])[1].lower() == ext]
+            why = _frame_damaged(path, size, others if is_new else [])
+            name = os.path.basename(path)
+            if why.startswith("much smaller"):
+                if name in seen:                           # already re-rendered once and it came out small again: it is fine
+                    continue
+                seen.append(name); del seen[:-50]
+            if not why:
+                continue
+            try:
+                os.replace(path, path + ".broken")
+            except OSError as e:
+                push_log(f"[CHECK] frame {fr} looks damaged ({why}) but the file can't be moved: {e}", "warn")
+                continue
+            push_log(f"[CHECK] frame {fr} looks damaged ({why}) - kept as {name}.broken, it will be rendered again", "warn")
+            if resume_from is not None and fr < resume_from:
+                resume_from = fr
+    except Exception as e:
+        push_log(f"[CHECK] could not check the last frames: {e}", "warn")
+    return resume_from
+
+
 def stage_frames_before(job, frame):
     """Frames of all stages that come before `frame` (already rendered when resuming there)."""
     done = set()
@@ -1650,9 +1809,7 @@ def _raw_blender_call(argv, cwd, notes):
                 raise ValueError(f"-f {nxt}: frame lists / ranges / relative frames are not supported - use -s / -e")
             actions.append({"s": int(nxt), "e": int(nxt), "j": 1, "colls": dict(colls), "single": True}); i += 1
         elif a in ("-P", "--python") and nxt is not None:
-            if f.get("script_path"):
-                raise ValueError("more than one -P script in one call")
-            f["script_path"] = absp(nxt); i += 1
+            f["script_path"] = (f["script_path"] + "; " if f.get("script_path") else "") + absp(nxt); i += 1
         elif a == "--python-expr" and nxt is not None:
             snap = (dict(f), len(leftover))
             _raw_read_expr(nxt, f, colls, leftover); i += 1
@@ -1860,8 +2017,9 @@ def parse_raw_command(text, shell, half_open=False):
         for jf in jobs:
             if not os.path.exists(jf["blend_path"]):
                 notes.append(f"FILE NOT FOUND on this PC: {jf['blend_path']}")
-            if jf.get("script_path") and not os.path.exists(jf["script_path"]):
-                notes.append(f"SCRIPT NOT FOUND on this PC: {jf['script_path']}")
+            for sp in job_scripts(jf):
+                if not os.path.exists(sp):
+                    notes.append(f"SCRIPT NOT FOUND on this PC: {sp}")
         return {"ok": True, "jobs": jobs, "notes": [show(x) for x in dict.fromkeys(notes)], "skipped": [show(x) for x in skipped]}
     except (ValueError, IndexError) as e:
         return {"ok": False, "error": show(str(e)), "jobs": [], "notes": [show(x) for x in notes], "skipped": [show(x) for x in skipped]}
@@ -1988,6 +2146,11 @@ LOCK_CLEAR = {
 }
 
 
+def job_scripts(job):
+    """SCRIPT (-P) field -> list of .py paths. Several scripts are separated by ; (or a new line)."""
+    return [x for x in (p.strip().strip('"').strip() for p in re.split(r"[;\n]", job.get("script_path") or "")) if x]
+
+
 def build_command(blender_exe, job, factory_startup=False, start_override=None):
     if job.get("lock"):
         # LOCK TO .BLEND: ignore every override - render 100 % as saved in the file (your values stay stored)
@@ -2089,9 +2252,10 @@ def _build_command(blender_exe, job, factory_startup=False, start_override=None)
         cmd += ["--python-expr", code]
 
     # SCRIPT (-P): your own .py file; its arguments go after "--" at the end of the command
-    script = (job.get("script_path") or "").strip().strip('"')
-    if script:
-        cmd += ["-P", script]
+    scripts = job_scripts(job)                 # several scripts: one after another, in the order written
+    script = scripts[0] if scripts else ""
+    for sp in scripts:
+        cmd += ["-P", sp]
 
     pre, post = split_extra(job)
     cmd += pre
@@ -2351,6 +2515,10 @@ def render_worker():
                 resume_from = None
             elif resume_from < f_start:
                 resume_from = f_start
+        if not is_raw and not is_single and (job.get("skip_existing") or resume_from is not None):
+            healed = heal_broken_frames(job, resume_from)
+            if resume_from is not None and healed is not None:
+                resume_from = max(f_start, healed)
         job_start_ts = time.time()
         done_set = set()        # frames finished (rendered or skipped)
         if resume_from is not None:

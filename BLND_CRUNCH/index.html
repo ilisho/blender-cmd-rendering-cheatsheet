@@ -1958,6 +1958,8 @@ function renderState(st) {
             <input type="text" class="name-inp" value="${esc(j.out_name)}" placeholder="frame (_#### auto)" title="File name. _ and the frame number are added automatically: misty -> misty_0001.png (type #### yourself to place it elsewhere). Empty = just 0001.png" onchange="updJob('${j.id}', {out_name: this.value})" />
           </div>
           <span class="out-preview" title="Final output path passed to Blender (-o)">&rarr; ${j.output_path ? esc(j.output_path) : '(output as saved in .blend)'}</span>
+          ${j.out_share && j.out_share.clash.length ? `<span class="out-preview" style="color:var(--red);opacity:1;" title="These jobs write the same frame files into the same folder: the later job overwrites them (or skips them, with SKIP EXISTING on). Change the frames, the NAME or the OUT FOLDER if that is not what you want">&#9888; SAME FRAME FILES AS: ${esc(j.out_share.clash.join(', '))}</span>` : ''}
+          ${j.out_share && j.out_share.share.length ? `<span class="out-preview" style="color:var(--blue, #4ea3ff);opacity:0.9;" title="These jobs render into the same folder. Fine when you want one continuous sequence from several jobs">&#128193; same folder as: ${esc(j.out_share.share.join(', '))}</span>` : ''}
           <label class="field-grp" style="cursor:pointer;">
             <input type="checkbox" ${j.skip_existing ? 'checked' : ''} onchange="updJob('${j.id}', {skip_existing: this.checked})" />
             <span class="field-lbl" style="color:var(--text);" title="Frames that already exist in the output folder are not rendered again (Blender's Overwrite = off). Handy to continue an interrupted render. Turn OFF to re-render and replace existing files">SKIP EXISTING</span>
@@ -2157,15 +2159,18 @@ function scriptRow(j) {
   const e = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
   return `<div class="field-grp" style="flex-basis:100%;">
       <span class="field-lbl" title="Your own Python script, run by Blender before rendering (-P), like the .py files other chats give you">SCRIPT (-P):</span>
-      <input type="text" class="out-inp" value="${e(j.script_path)}" placeholder="(optional) C:\\path\\script.py" onchange="updJob('${j.id}', {script_path: this.value.trim()})" />
-      <button class="btn btn-sm" onclick="browsePy('${j.id}')" title="Pick a .py file">...</button>
+      <input type="text" class="out-inp" value="${e(j.script_path)}" placeholder="(optional) C:\\path\\script.py   -   several scripts: a.py; b.py (run in this order)" title="One or several .py files, separated by ;  They run one after another, in this order" onchange="updJob('${j.id}', {script_path: this.value.trim()})" />
+      <button class="btn btn-sm" onclick="browsePy('${j.id}')" title="Pick a .py file (replaces what is in the field)">...</button>
+      <button class="btn btn-sm" onclick="browsePy('${j.id}', true)" title="Add one more .py file after the ones already there">+</button>
       <span class="field-lbl" title="Arguments for the script, added after -- at the end of the command. Example: --on &quot;ARM_+_NG&quot; --off &quot;hnd-imp,NG-org&quot;">ARGS:</span>
       <input type="text" class="extra-inp" style="width:320px;" value="${e(j.script_args)}" placeholder='--on "A" --off "B,C"' onchange="updJob('${j.id}', {script_args: this.value})" />
     </div>`;
 }
-async function browsePy(jid) {
+async function browsePy(jid, add) {
   const r = await api('/api/browse', { mode: 'py' });
-  if (r.result) await updJob(jid, { script_path: r.result });
+  if (!r.result) return;
+  const cur = ((appState.queue || []).find(x => x.id === jid) || {}).script_path || '';
+  await updJob(jid, { script_path: add && cur.trim() ? cur.trim().replace(/;\s*$/, '') + '; ' + r.result : r.result });
 }
 
 // ---- STAGES: frame ranges with their own collections ON / OFF (render camera icon) ----
