@@ -895,6 +895,183 @@ def split_out(path):
     return ntpath.dirname(path), ntpath.basename(path)
 
 
+# ================= IMPORT / EXPORT: jobs as text =================
+# The queue (or one job) as a small JSON text that can be pasted into a chat, edited there and pasted
+# back through IMPORT. The same format is used for recipes. See AGENT_GUIDE.md.
+PORT_MARK = "blnd_crunch_jobs"
+PORT_STR = ("blend_path", "name", "scene_name", "out_dir", "out_name", "py_code", "extra_args", "script_path",
+            "script_args", "raw_cmd", "adaptive_thr", "fmt_compression", "fmt_depth", "fmt_codec", "fmt_color")
+PORT_INT = ("frame_start", "frame_end", "frame_step", "single_frame", "samples", "fmt_quality")
+PORT_BOOL = ("skip_existing", "alpha", "lock", "enabled")
+PORT_ENUM = {
+    "render_mode": ("scene", "anim", "single", "raw"),
+    "engine": ("SCENE", "CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"),
+    "format_override": ("SCENE", "PNG", "OPEN_EXR", "OPEN_EXR_MULTILAYER", "JPEG", "FFMPEG", "WEBP", "TIFF", "AVIF"),
+    "persistent": ("", "on", "off"), "adaptive": ("", "on", "off"), "denoise": ("", "on", "off"),
+    "raw_shell": ("ps", "cmd"),
+}
+PORT_KEYS = PORT_STR + PORT_INT + PORT_BOOL + tuple(PORT_ENUM) + ("stages",)
+
+
+def port_clean_job(d, n):
+    """One job from an import text -> (fields, notes). Raises ValueError with a readable reason."""
+    if not isinstance(d, dict):
+        raise ValueError(f"job {n}: not an object")
+    out, notes = {}, []
+    for k, v in d.items():
+        if k not in PORT_KEYS:
+            notes.append(f"job {n}: unknown field '{str(k)[:40]}' ignored")
+            continue
+        if k in PORT_STR:
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                v = str(v)
+            if not isinstance(v, str):
+                raise ValueError(f"job {n}: {k} must be text")
+            out[k] = v[:200000] if k in ("raw_cmd", "py_code") else v[:2000]
+        elif k in PORT_INT:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or int(v) != v:
+                raise ValueError(f"job {n}: {k} must be a whole number")
+            out[k] = int(v)
+        elif k in PORT_BOOL:
+            if not isinstance(v, bool):
+                raise ValueError(f"job {n}: {k} must be true or false")
+            out[k] = v
+        elif k in PORT_ENUM:
+            if v not in PORT_ENUM[k]:
+                raise ValueError(f"job {n}: {k} must be one of {', '.join(repr(x) for x in PORT_ENUM[k])}")
+            out[k] = v
+        else:                                              # stages
+            if not isinstance(v, list) or len(v) > 200:
+                raise ValueError(f"job {n}: stages must be a list")
+            st = []
+            for i, x in enumerate(v, 1):
+                ok = isinstance(x, dict) and all(isinstance(x.get(a), int) and not isinstance(x.get(a), bool) for a in ("start", "end"))
+                lists = ok and all(isinstance(x.get(a, []), list) and all(isinstance(c, str) for c in x.get(a, [])) for a in ("on", "off"))
+                if not lists:
+                    raise ValueError(f"job {n}: stage {i} needs whole numbers start / end and lists of collection names on / off")
+                if x["end"] < x["start"]:
+                    raise ValueError(f"job {n}: stage {i} ends before it starts")
+                st.append({"start": x["start"], "end": x["end"], "on": [c[:300] for c in x.get("on", [])], "off": [c[:300] for c in x.get("off", [])]})
+            out["stages"] = st
+    raw = out.get("render_mode") == "raw"
+    if raw:
+        if not (out.get("raw_cmd") or "").strip():
+            raise ValueError(f"job {n}: a raw job needs raw_cmd")
+        out.setdefault("blend_path", "")
+    else:
+        bp = (out.get("blend_path") or "").strip().strip('"')
+        if not bp:
+            raise ValueError(f"job {n}: blend_path is missing")
+        if not ntpath.isabs(bp) or not bp.lower().endswith(".blend"):
+            raise ValueError(f"job {n}: blend_path must be a full path to a .blend file ({bp[:120]})")
+        out["blend_path"] = ntpath.normpath(bp)
+        if not os.path.isfile(out["blend_path"]):
+            notes.append(f"job {n}: FILE NOT FOUND on this PC: {out['blend_path']}")
+        if out.get("frame_step", 1) < 1:
+            raise ValueError(f"job {n}: frame_step must be 1 or more")
+        if out.get("render_mode") == "anim" and out.get("frame_end", 250) < out.get("frame_start", 1):
+            raise ValueError(f"job {n}: frame_end is before frame_start")
+    return out, notes
+
+
+def port_export(jobs):
+    """Jobs -> import text. Only what differs from a freshly dropped .blend is written."""
+    res = []
+    for j in jobs:
+        if j.get("render_mode") == "raw":
+            d = {"render_mode": "raw", "name": j.get("name", ""), "raw_shell": j.get("raw_shell") or "ps", "raw_cmd": j.get("raw_cmd") or ""}
+        else:
+            base = new_job_fields(j.get("blend_path", ""))
+            d = {"blend_path": j.get("blend_path", "")}
+            for k in PORT_KEYS:
+                if k in ("blend_path", "raw_cmd", "raw_shell", "enabled"):
+                    continue
+                if k in j and j[k] != base.get(k) and not (j[k] in (None, "") and base.get(k) in (None, "", 0)):
+                    d[k] = j[k]
+        if not j.get("enabled", True):
+            d["enabled"] = False
+        res.append(d)
+    return json.dumps({PORT_MARK: 1, "jobs": res}, indent=2, ensure_ascii=False)
+
+
+def port_parse(text, shell="auto"):
+    """Import text -> {"ok", "kind": "jobs" | "cli" | "raw", "jobs": [fields], "notes": [...]}.
+    Understands the export format (also inside a chat message / code block) and plain Blender CLI commands."""
+    text = (text or "")[:400000]
+    if not text.strip():
+        return {"ok": False, "error": "nothing to import - paste the text first"}
+    if PORT_MARK in text:
+        i = text.rfind("{", 0, text.index(PORT_MARK))
+        try:
+            data = json.JSONDecoder().raw_decode(text[i:])[0] if i >= 0 else None
+        except ValueError as e:
+            return {"ok": False, "error": f"the jobs text is damaged (not valid JSON): {e}"}
+        jobs_in = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(jobs_in, list) or not jobs_in:
+            return {"ok": False, "error": "no jobs in this text"}
+        if len(jobs_in) > 200:
+            return {"ok": False, "error": "too many jobs in one import (200 at most)"}
+        jobs, notes = [], []
+        try:
+            for n, d in enumerate(jobs_in, 1):
+                f, nt = port_clean_job(d, n)
+                jobs.append(f); notes += nt
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "kind": "jobs", "jobs": jobs, "notes": notes}
+    # not our format: Blender command(s). Drop the ``` lines of a chat code block first.
+    cmd = "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("```")).strip()
+    if "blender" not in cmd.lower():
+        return {"ok": False, "error": "this is neither BLND_CRUNCH jobs text nor a Blender command"}
+    best = first_err = None
+    for sh in (("ps", "cmd") if shell not in ("ps", "cmd") else (shell,)):
+        try:
+            r = parse_raw_command(cmd, sh)
+        except Exception as e:
+            r = {"ok": False, "error": str(e)}
+        if r.get("ok") and r.get("jobs") and (best is None or len(r["jobs"]) > len(best[1]["jobs"])):
+            best = (sh, r)
+        elif first_err is None and not (r.get("ok") and r.get("jobs")):
+            first_err = (sh, r.get("error") or "no render command found in it")
+    if best:
+        sh, r = best
+        notes = list(r.get("notes") or []) + [f"skipped: {x}" for x in (r.get("skipped") or [])]
+        return {"ok": True, "kind": "cli", "shell": sh, "jobs": [dict(j) for j in r["jobs"]], "notes": notes}
+    sh, err = first_err or ("ps", "could not read it")
+    sh = shell if shell in ("ps", "cmd") else sh
+    return {"ok": True, "kind": "raw", "shell": sh, "notes": [f"can't turn this into normal jobs ({err}) - it will be added as ONE RAW job and run as typed"],
+            "jobs": [{"render_mode": "raw", "raw_shell": sh, "raw_cmd": cmd, "blend_path": "", "name": "IMPORTED COMMAND"}]}
+
+
+def port_make_jobs(res):
+    """Parsed import -> full job dicts ready for the queue."""
+    made = []
+    for jf in res["jobs"]:
+        if jf.get("render_mode") == "raw":
+            job = {
+                "id": uuid.uuid4().hex[:8], "blend_path": "", "name": jf.get("name") or "IMPORTED COMMAND", "render_mode": "raw",
+                "raw_cmd": jf["raw_cmd"], "raw_shell": jf.get("raw_shell") or "ps", "enabled": jf.get("enabled", True), "status": "ready",
+                "frame_start": 1, "frame_end": 1, "frame_step": 1, "single_frame": 1,
+                "scene_name": "", "scenes_list": [], "samples": 0, "scene_samples": 0,
+                "output_path": "", "out_dir": "", "out_name": "", "engine": "SCENE", "scene_engine": "",
+                "res": "?", "format": "", "format_override": "SCENE", "skip_existing": False, "alpha": False,
+                "extra_args": "", "last_frame": None, "blend_flags": {},
+            }
+        else:
+            job = new_job_fields(jf["blend_path"])
+            job.update(jf)
+            job["from_raw"] = True                         # READ FILE must not overwrite what was imported
+            sh = res.get("shell") or "ps"
+            job["raw_shell"] = sh
+            job["output_path"] = resolve_output(job)
+            try:
+                job["raw_cmd"] = fmt_cmd(build_command(STATE["blender_exe"], job), sh)
+            except Exception:
+                job["raw_cmd"] = ""
+        made.append(job)
+    return made
+
+
 def job_folders(job):
     """(blend file, output folder) of a job, as full Windows paths ('' = unknown).
     RAW jobs are read through the RAW -> JOB parser; a job without its own OUT uses the .blend's output."""
@@ -2767,6 +2944,37 @@ class Handler(BaseHTTPRequestHandler):
             for nid in new_ids:
                 threading.Thread(target=probe_blend, args=(nid,), daemon=True).start()
             self._send_json({"ok": True, "ids": new_ids})
+            return
+
+        if parsed.path == "/api/export":
+            ids = body.get("ids")
+            with STATE_LOCK:
+                jobs = [dict(j) for j in STATE["queue"] if not isinstance(ids, list) or j["id"] in ids]
+            self._send_json({"ok": True, "text": port_export(jobs), "count": len(jobs)})
+            return
+
+        if parsed.path in ("/api/import/parse", "/api/import/apply"):
+            res = port_parse(body.get("text") if isinstance(body.get("text"), str) else "", body.get("shell") or "auto")
+            if parsed.path == "/api/import/parse" or not res.get("ok"):
+                if res.get("ok"):                          # what each job will run, for the preview
+                    with STATE_LOCK:
+                        bexe = STATE["blender_exe"]
+                    res["preview"] = [(j.get("name") or ntpath.basename(j.get("blend_path", "")) or "job", job_cmd_text(j, "ps" if j.get("render_mode") == "raw" else (res.get("shell") or "ps"), bexe))
+                                      for j in port_make_jobs(res)]
+                self._send_json(res)
+                return
+            made = port_make_jobs(res)
+            with STATE_LOCK:
+                STATE["queue"].extend(made)
+            save_config()
+            push_state()
+            push_log(f"[IMPORT] added {len(made)} job(s)", "ok")
+            for job in made:
+                if job.get("render_mode") == "raw":
+                    threading.Thread(target=raw_range_probe, args=(job["id"],), daemon=True).start()
+                elif os.path.isfile(job["blend_path"]):
+                    threading.Thread(target=probe_blend, args=(job["id"],), daemon=True).start()
+            self._send_json({"ok": True, "ids": [j["id"] for j in made], "notes": res.get("notes", [])})
             return
 
         if parsed.path == "/api/queue/add_raw":

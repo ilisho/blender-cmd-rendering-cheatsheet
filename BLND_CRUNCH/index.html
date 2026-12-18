@@ -615,6 +615,8 @@
         <button class="btn btn-blue btn-sm" onclick="browseBlends()" title="Pick .blend files to add to the queue">+ ADD .BLEND FILES</button>
         <button class="btn btn-sm" onclick="addRawJob()" title="Add a RAW / FREEHAND job: paste any CMD or PowerShell command and the queue runs it">+ RAW JOB</button>
         <button class="btn btn-sm" onclick="openDropZone()" title="Small always-on-top window that accepts dragged files and folders with their full paths (100% reliable)">&#8681; DROP ZONE</button>
+        <button class="btn btn-sm" onclick="openImport()" title="Paste jobs as text: what EXPORT gives (also after an AI edited it), or plain Blender commands. You see what will be added before anything changes">&#8681; IMPORT</button>
+        <button class="btn btn-sm" onclick="exportQueue()" title="Copy the whole queue as text - paste it into a chat with an AI (give it AGENT_GUIDE.md), or keep it. IMPORT reads it back">&#8679; EXPORT</button>
         <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'cmd')" title="Copy the whole queue as one CMD command (&&)">COPY BATCH CMD</button>
         <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'ps')" title="Copy the whole queue as one PowerShell command">COPY PS</button>
         <button class="btn btn-sm" onclick="clearDone()" title="Remove finished jobs from the queue">CLEAR DONE</button>
@@ -718,6 +720,19 @@
     <div class="modal-btns">
       <button class="btn btn-sm" onclick="closeRawModal()">CANCEL</button>
       <button class="btn btn-sm btn-blue" id="rawModalOk" onclick="rawConvertApply()">CONVERT</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="importModal" onclick="if(event.target===this)closeImport()">
+  <div class="modal-box">
+    <div class="modal-title">IMPORT JOBS</div>
+    <div style="padding: 10px 12px 0; color: var(--muted, #8a8a94); font-size: 0.85em;">Paste here: the text from EXPORT (also inside a chat answer), or Blender commands for CMD / PowerShell. Nothing is added until you press ADD TO QUEUE.</div>
+    <div style="padding: 8px 12px 0;"><textarea id="importText" spellcheck="false" oninput="importDirty()" placeholder="paste jobs text or Blender commands..." style="width:100%; height:150px; box-sizing:border-box; background:#000; color:var(--text); border:1px solid #333; font-family:inherit; font-size:0.85em; padding:6px; resize:vertical;"></textarea></div>
+    <pre class="modal-body" id="importBody" style="min-height: 60px;"></pre>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="closeImport()">CANCEL</button>
+      <button class="btn btn-sm" onclick="importCheck()">CHECK</button>
+      <button class="btn btn-sm btn-blue" id="importOk" onclick="importApply()" disabled>ADD TO QUEUE</button>
     </div>
   </div>
 </div>
@@ -2404,6 +2419,43 @@ async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
 async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
+// ================= IMPORT / EXPORT: jobs as text =================
+let importChecked = null;       // the exact text CHECK looked at; ADD TO QUEUE adds only that
+function openImport() { document.getElementById('importModal').classList.add('on'); importDirty(); document.getElementById('importText').focus(); }
+function closeImport() { document.getElementById('importModal').classList.remove('on'); }
+function importDirty() { importChecked = null; document.getElementById('importOk').disabled = true; document.getElementById('importBody').textContent = 'Press CHECK to see what this text will add.'; }
+function importShell(text) { const g = rawShellGuess(text, 'ps'); return g && g.to === 'cmd' ? 'cmd' : 'auto'; }
+async function importCheck() {
+  const text = document.getElementById('importText').value;
+  const r = await api('/api/import/parse', { text, shell: importShell(text) });
+  const L = [];
+  if (!r.ok) L.push('CAN\'T IMPORT: ' + (r.error || 'unknown problem'));
+  else {
+    L.push(r.kind === 'jobs' ? `${r.jobs.length} job(s) from BLND_CRUNCH jobs text` : r.kind === 'cli' ? `${r.jobs.length} job(s) read from ${r.shell === 'cmd' ? 'CMD' : 'PowerShell'} command(s)` : 'ONE RAW job (the command as typed)');
+    (r.preview || []).forEach(([name, cmd], i) => L.push('', `${i + 1}. ${name}`, '   ' + String(cmd).split('\n').join('\n   ')));
+    if (r.notes && r.notes.length) L.push('', 'NOTES:', ...r.notes.map(x => '   ! ' + x));
+    L.push('', 'Read the commands above. They run on this PC exactly like this when you launch the queue.');
+  }
+  document.getElementById('importBody').textContent = L.join('\n');
+  importChecked = r.ok ? text : null;
+  document.getElementById('importOk').disabled = !r.ok;
+}
+async function importApply() {
+  const text = document.getElementById('importText').value;
+  if (importChecked === null || text !== importChecked) { importDirty(); return; }
+  const r = await api('/api/import/apply', { text, shell: importShell(text) });
+  if (!r.ok) { document.getElementById('importBody').textContent = 'CAN\'T IMPORT: ' + (r.error || 'unknown problem'); return; }
+  document.getElementById('importText').value = '';
+  closeImport();
+  showToast(`IMPORTED ${r.ids.length} JOB(S)`);
+}
+async function exportQueue() {
+  const r = await api('/api/export', {});
+  if (!r.ok || !r.count) { showToast('THE QUEUE IS EMPTY'); return; }
+  await navigator.clipboard.writeText(r.text);
+  showToast(`QUEUE COPIED AS TEXT (${r.count} JOB(S))`);
+}
+
 // 📂 FILE / 📂 OUT: the server works the paths out from the job. A missing output folder is created
 // only after you say yes; a path whose drive doesn't exist is refused.
 let folderAsk = null;

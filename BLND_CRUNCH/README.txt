@@ -1,6 +1,9 @@
-BLND//CRUNCH v0.9.13 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.14 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.14: IMPORT / EXPORT: the queue as text. EXPORT copies it; IMPORT reads it back (also after an AI
+         assistant edited it) or reads plain Blender commands, and shows every command before adding.
+         AGENT_GUIDE.md: give this file to an AI assistant so it writes jobs the tool accepts.
 v0.9.13: RAW jobs: no more NOT PROBED YET chip; the command line shows RUNS IN: CMD / POWERSHELL instead
          of the CMD | PS switch, and one COPY button copies the command exactly as typed.
          Slow frames (10 s or more) get a log line at 25 / 50 / 75 % of their samples.
