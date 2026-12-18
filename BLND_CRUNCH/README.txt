@@ -1,6 +1,10 @@
-BLND//CRUNCH v0.9.14 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.15 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.15: RECIPES: save a job's settings (no paths) and put them on any other job from its RECIPE menu;
+         save the whole queue and LOAD it later. Recipes are files in the "recipes" folder (never sent to git):
+         copy them to another PC to share. PREVIEW switch on a job: smaller picture, fewer samples, frames
+         go to a _preview subfolder so full-quality frames are never overwritten.
 v0.9.14: IMPORT / EXPORT: the queue as text. EXPORT copies it; IMPORT reads it back (also after an AI
          assistant edited it) or reads plain Blender commands, and shows every command before adding.
          AGENT_GUIDE.md: give this file to an AI assistant so it writes jobs the tool accepts.

@@ -3,3 +3,5 @@ BLND_CRUNCH/config.json
 __pycache__/
 *.pyc
 BLND_CRUNCH/config.json.tmp
+# BLND_CRUNCH: your own recipes (saved settings / queues) stay on each machine
+BLND_CRUNCH/recipes/

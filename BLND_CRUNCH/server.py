@@ -901,9 +901,9 @@ def split_out(path):
 # back through IMPORT. The same format is used for recipes. See AGENT_GUIDE.md.
 PORT_MARK = "blnd_crunch_jobs"
 PORT_STR = ("blend_path", "name", "scene_name", "out_dir", "out_name", "py_code", "extra_args", "script_path",
-            "script_args", "raw_cmd", "adaptive_thr", "fmt_compression", "fmt_depth", "fmt_codec", "fmt_color")
-PORT_INT = ("frame_start", "frame_end", "frame_step", "single_frame", "samples", "fmt_quality")
-PORT_BOOL = ("skip_existing", "alpha", "lock", "enabled")
+            "script_args", "raw_cmd", "adaptive_thr", "fmt_compression", "fmt_depth", "fmt_codec", "fmt_color", "preview_thr")
+PORT_INT = ("frame_start", "frame_end", "frame_step", "single_frame", "samples", "fmt_quality", "preview_pct", "preview_samples")
+PORT_BOOL = ("skip_existing", "alpha", "lock", "enabled", "preview")
 PORT_ENUM = {
     "render_mode": ("scene", "anim", "single", "raw"),
     "engine": ("SCENE", "CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH"),
@@ -914,46 +914,53 @@ PORT_ENUM = {
 PORT_KEYS = PORT_STR + PORT_INT + PORT_BOOL + tuple(PORT_ENUM) + ("stages",)
 
 
-def port_clean_job(d, n):
-    """One job from an import text -> (fields, notes). Raises ValueError with a readable reason."""
+def port_clean_fields(d, n, what="job"):
+    """Check the types of job fields. -> (fields, notes); ValueError with a readable reason."""
     if not isinstance(d, dict):
-        raise ValueError(f"job {n}: not an object")
+        raise ValueError(f"{tag}: not an object")
+    tag = f"{what} {n}".strip()
     out, notes = {}, []
     for k, v in d.items():
         if k not in PORT_KEYS:
-            notes.append(f"job {n}: unknown field '{str(k)[:40]}' ignored")
+            notes.append(f"{tag}: unknown field '{str(k)[:40]}' ignored")
             continue
         if k in PORT_STR:
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 v = str(v)
             if not isinstance(v, str):
-                raise ValueError(f"job {n}: {k} must be text")
+                raise ValueError(f"{tag}: {k} must be text")
             out[k] = v[:200000] if k in ("raw_cmd", "py_code") else v[:2000]
         elif k in PORT_INT:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or int(v) != v:
-                raise ValueError(f"job {n}: {k} must be a whole number")
+                raise ValueError(f"{tag}: {k} must be a whole number")
             out[k] = int(v)
         elif k in PORT_BOOL:
             if not isinstance(v, bool):
-                raise ValueError(f"job {n}: {k} must be true or false")
+                raise ValueError(f"{tag}: {k} must be true or false")
             out[k] = v
         elif k in PORT_ENUM:
             if v not in PORT_ENUM[k]:
-                raise ValueError(f"job {n}: {k} must be one of {', '.join(repr(x) for x in PORT_ENUM[k])}")
+                raise ValueError(f"{tag}: {k} must be one of {', '.join(repr(x) for x in PORT_ENUM[k])}")
             out[k] = v
         else:                                              # stages
             if not isinstance(v, list) or len(v) > 200:
-                raise ValueError(f"job {n}: stages must be a list")
+                raise ValueError(f"{tag}: stages must be a list")
             st = []
             for i, x in enumerate(v, 1):
                 ok = isinstance(x, dict) and all(isinstance(x.get(a), int) and not isinstance(x.get(a), bool) for a in ("start", "end"))
                 lists = ok and all(isinstance(x.get(a, []), list) and all(isinstance(c, str) for c in x.get(a, [])) for a in ("on", "off"))
                 if not lists:
-                    raise ValueError(f"job {n}: stage {i} needs whole numbers start / end and lists of collection names on / off")
+                    raise ValueError(f"{tag}: stage {i} needs whole numbers start / end and lists of collection names on / off")
                 if x["end"] < x["start"]:
-                    raise ValueError(f"job {n}: stage {i} ends before it starts")
+                    raise ValueError(f"{tag}: stage {i} ends before it starts")
                 st.append({"start": x["start"], "end": x["end"], "on": [c[:300] for c in x.get("on", [])], "off": [c[:300] for c in x.get("off", [])]})
             out["stages"] = st
+    return out, notes
+
+
+def port_clean_job(d, n):
+    """One job from an import text -> (fields, notes). Raises ValueError with a readable reason."""
+    out, notes = port_clean_fields(d, n)
     raw = out.get("render_mode") == "raw"
     if raw:
         if not (out.get("raw_cmd") or "").strip():
@@ -1081,6 +1088,82 @@ def port_make_jobs(res):
     return made
 
 
+# ================= RECIPES: saved settings / saved queues, one small file each =================
+# They live in the "recipes" folder next to this file and never go to git. Copy the files to another PC
+# to share them. A SETTINGS recipe has no paths and can be applied to any job; a QUEUE recipe is a
+# saved queue (the same text as EXPORT) and is added to the queue as it is.
+RECIPE_DIR = os.path.join(APP_DIR, "recipes")
+RECIPE_MARK = "blnd_crunch_recipe"
+RECIPE_NO = ("blend_path", "name", "out_dir", "script_path", "raw_cmd", "raw_shell", "enabled", "lock")   # never in a settings recipe
+
+
+def recipe_path(file):
+    """File name from the page -> full path inside the recipes folder, or None."""
+    if not isinstance(file, str) or file != os.path.basename(file) or not file.lower().endswith(".json") or file.startswith("."):
+        return None
+    p = os.path.join(RECIPE_DIR, file)
+    return p if os.path.isfile(p) else None
+
+
+def recipe_read(path):
+    """-> {"kind": "settings" | "queue", "name", "settings" | "text", "count"}; ValueError if it is not a recipe."""
+    with open(path, "r", encoding="utf-8-sig") as f:
+        text = f.read(600000)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ValueError("not valid JSON")
+    if not isinstance(data, dict):
+        raise ValueError("not a recipe")
+    name = str(data.get("name") or os.path.splitext(os.path.basename(path))[0])[:80]
+    if RECIPE_MARK in data:
+        st, _ = port_clean_fields({k: v for k, v in (data.get("settings") or {}).items() if k not in RECIPE_NO} if isinstance(data.get("settings"), dict) else None, "", "recipe")
+        if not st:
+            raise ValueError("no settings in it")
+        return {"kind": "settings", "name": name, "settings": st, "count": len(st)}
+    if PORT_MARK in data:
+        res = port_parse(text)
+        if not res.get("ok"):
+            raise ValueError(res.get("error") or "no jobs in it")
+        return {"kind": "queue", "name": name, "text": text, "count": len(res["jobs"])}
+    raise ValueError("not a recipe")
+
+
+def recipe_list():
+    out = []
+    try:
+        files = sorted(f for f in os.listdir(RECIPE_DIR) if f.lower().endswith(".json") and not f.startswith("."))
+    except OSError:
+        files = []
+    for f in files[:300]:
+        try:
+            r = recipe_read(os.path.join(RECIPE_DIR, f))
+            out.append({"file": f, "name": r["name"], "kind": r["kind"], "count": r["count"],
+                        "keys": sorted(r["settings"]) if r["kind"] == "settings" else []})
+        except (ValueError, OSError) as e:
+            out.append({"file": f, "name": f, "kind": "bad", "count": 0, "keys": [], "error": str(e)[:120]})
+    return out
+
+
+def recipe_save(name, data):
+    """Write recipes/<name>.json (never over an existing file: a number is added). -> file name."""
+    name = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+    slug = re.sub(r"[^\w \-.()]", "", name).strip(" .") or "recipe"
+    if not name:
+        raise ValueError("give the recipe a name")
+    os.makedirs(RECIPE_DIR, exist_ok=True)
+    file, n = slug + ".json", 1
+    while os.path.exists(os.path.join(RECIPE_DIR, file)):
+        n += 1
+        file = f"{slug} ({n}).json"
+    data = dict(data, name=name)
+    tmp = os.path.join(RECIPE_DIR, file + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, os.path.join(RECIPE_DIR, file))
+    return file
+
+
 def job_folders(job):
     """(blend file, output folder) of a job, as full Windows paths ('' = unknown).
     RAW jobs are read through the RAW -> JOB parser; a job without its own OUT uses the .blend's output."""
@@ -1108,6 +1191,8 @@ def job_folders(job):
         if out:
             folder = out.rstrip("\\/") if out.endswith(("\\", "/")) else ntpath.dirname(out)
             folder = ntpath.normpath(folder) if folder else ""
+            if folder and job.get("preview") and job.get("render_mode") != "raw" and not job.get("lock"):
+                folder = ntpath.join(folder, "_preview")
     return blend, folder
 
 
@@ -1134,6 +1219,28 @@ def folder_plan(folder):
             return "create", parent
         if os.path.exists(parent):
             return "nowhere", "A file with this name is in the way: " + parent
+
+
+def preview_values(job):
+    """PREVIEW quality of a job: (resolution %, samples, noise threshold) - cleaned."""
+    def num(k, d, lo, hi, cast):
+        try:
+            v = cast(str(job.get(k, d)).replace(",", "."))
+        except (TypeError, ValueError):
+            v = d
+        return min(hi, max(lo, v))
+    return num("preview_pct", 40, 5, 100, lambda x: int(float(x))), num("preview_samples", 100, 1, 100000, lambda x: int(float(x))), num("preview_thr", 0.03, 0.0, 1.0, float)
+
+
+def preview_expr(job):
+    """PREVIEW switch: smaller picture, fewer samples, frames go to a _preview subfolder (the full-quality
+    frames are never overwritten). In memory only - the .blend is not changed."""
+    pct, smp, thr = preview_values(job)
+    cyc = f"setattr(s.cycles,'samples',{smp})" + (f", setattr(s.cycles,'use_adaptive_sampling',True), setattr(s.cycles,'adaptive_threshold',{thr})" if thr > 0 else "")
+    return (f"s.render.resolution_percentage={pct}; (({cyc}) if hasattr(s,'cycles') else None); "
+            f"(setattr(s.eevee,'taa_render_samples',{smp}) if hasattr(s,'eevee') else None); "
+            "_o=__import__('os').path; _p=bpy.path.abspath(s.render.filepath); "
+            "s.render.filepath=_o.join(_o.dirname(_p),'_preview',_o.basename(_p)); print('[CRUNCH] PREVIEW quality ->', s.render.filepath, flush=True)")
 
 
 def resolve_output(job):
@@ -1868,6 +1975,7 @@ def new_job_fields(blend_path):
         "fmt_depth": "", "fmt_codec": "", "fmt_color": "", "py_code": "", "persistent": "", "adaptive": "",
         "adaptive_thr": "", "denoise": "", "blend_flags": {}, "extra_args": "", "stages": [], "script_path": "",
         "script_args": "", "enabled": True, "status": "ready", "last_frame": None,
+        "preview": False, "preview_pct": 40, "preview_samples": 100, "preview_thr": "0.03",
     }
 
 
@@ -1876,6 +1984,7 @@ LOCK_CLEAR = {
     "out_dir": "", "out_name": "", "alpha": False, "skip_existing": False, "persistent": "", "adaptive": "",
     "adaptive_thr": "", "denoise": "", "fmt_quality": 0, "fmt_compression": "", "fmt_depth": "", "fmt_codec": "",
     "fmt_color": "", "py_code": "", "extra_args": "", "stages": [], "script_path": "", "script_args": "",
+    "preview": False,
 }
 
 
@@ -1928,6 +2037,8 @@ def _build_command(blender_exe, job, factory_startup=False, start_override=None)
         )
     if job.get("alpha"):
         py_parts.append(ALPHA_EXPR)
+    if job.get("preview"):
+        py_parts.append(preview_expr(job))        # last of the quality settings, so it wins over them
     onoff = lambda v: {"on": "True", "off": "False"}.get(str(v or "").lower())
     if onoff(job.get("persistent")):
         py_parts.append(f"s.render.use_persistent_data={onoff(job.get('persistent'))}")
@@ -2955,6 +3066,91 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "ids": new_ids})
             return
 
+        if parsed.path == "/api/recipes/list":
+            self._send_json({"ok": True, "recipes": recipe_list(), "folder": RECIPE_DIR})
+            return
+
+        if parsed.path == "/api/recipes/open":
+            try:
+                os.makedirs(RECIPE_DIR, exist_ok=True)
+                os.startfile(RECIPE_DIR)
+                self._send_json({"ok": True})
+            except Exception as e:
+                self._send_json({"ok": False, "msg": f"Could not open: {e}"})
+            return
+
+        if parsed.path == "/api/recipes/save":
+            try:
+                if body.get("kind") == "queue":
+                    with STATE_LOCK:
+                        jobs = [dict(j) for j in STATE["queue"]]
+                    if not jobs:
+                        raise ValueError("the queue is empty")
+                    file = recipe_save(body.get("name"), json.loads(port_export(jobs)))
+                else:
+                    with STATE_LOCK:
+                        job = next((dict(j) for j in STATE["queue"] if j["id"] == body.get("id")), None)
+                    keys = body.get("keys") if isinstance(body.get("keys"), list) else []
+                    if not job or job.get("render_mode") == "raw":
+                        raise ValueError("pick a normal (not RAW) job")
+                    st, _ = port_clean_fields({k: job[k] for k in keys if k in PORT_KEYS and k not in RECIPE_NO and k in job}, "", "recipe")
+                    if not st:
+                        raise ValueError("tick at least one setting")
+                    file = recipe_save(body.get("name"), {RECIPE_MARK: 1, "settings": st})
+                push_log(f"[RECIPE] saved: {file}", "ok")
+                self._send_json({"ok": True, "file": file})
+            except (ValueError, OSError) as e:
+                self._send_json({"ok": False, "msg": str(e)})
+            return
+
+        if parsed.path in ("/api/recipes/apply", "/api/recipes/load", "/api/recipes/delete"):
+            path = recipe_path(body.get("file"))
+            if not path:
+                self._send_json({"ok": False, "msg": "Recipe file not found - press REFRESH."})
+                return
+            try:
+                if parsed.path == "/api/recipes/delete":
+                    os.remove(path)
+                    push_log(f"[RECIPE] deleted: {body.get('file')}", "warn")
+                    self._send_json({"ok": True})
+                    return
+                rc = recipe_read(path)
+                if parsed.path == "/api/recipes/apply":
+                    if rc["kind"] != "settings":
+                        raise ValueError("this recipe is a saved queue - use LOAD in the RECIPES window")
+                    with STATE_LOCK:
+                        job = next((j for j in STATE["queue"] if j["id"] == body.get("id")), None)
+                        busy = bool(job) and job["id"] == STATE.get("active_job_id")
+                        if job and not busy and job.get("render_mode") != "raw":
+                            job.update(rc["settings"])
+                            job["output_path"] = resolve_output(job)
+                    if not job or job.get("render_mode") == "raw":
+                        raise ValueError("pick a normal (not RAW) job")
+                    if busy:
+                        raise ValueError("this job is rendering right now")
+                    save_config()
+                    push_state()
+                    self._send_json({"ok": True, "name": rc["name"], "count": rc["count"]})
+                    return
+                if rc["kind"] != "queue":
+                    raise ValueError("this recipe holds settings - apply it from a job's RECIPE menu")
+                res = port_parse(rc["text"])
+                made = port_make_jobs(res)
+                with STATE_LOCK:
+                    STATE["queue"].extend(made)
+                save_config()
+                push_state()
+                push_log(f"[RECIPE] {rc['name']}: added {len(made)} job(s)", "ok")
+                for job in made:
+                    if job.get("render_mode") == "raw":
+                        threading.Thread(target=raw_range_probe, args=(job["id"],), daemon=True).start()
+                    elif os.path.isfile(job["blend_path"]):
+                        threading.Thread(target=probe_blend, args=(job["id"],), daemon=True).start()
+                self._send_json({"ok": True, "name": rc["name"], "count": len(made), "notes": res.get("notes", [])})
+            except (ValueError, OSError) as e:
+                self._send_json({"ok": False, "msg": str(e)})
+            return
+
         if parsed.path == "/api/export":
             ids = body.get("ids")
             with STATE_LOCK:
@@ -3043,7 +3239,7 @@ class Handler(BaseHTTPRequestHandler):
                 "scene_name", "samples", "out_dir", "out_name", "engine", "format_override",
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
                 "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color", "lock",
-                "stages", "script_path", "script_args",
+                "stages", "script_path", "script_args", "preview", "preview_pct", "preview_samples", "preview_thr",
                 "extra_args", "enabled", "status"
             )
             with STATE_LOCK:

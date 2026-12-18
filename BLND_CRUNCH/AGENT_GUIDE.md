@@ -74,6 +74,8 @@ Rules:
 | `script_path`, `script_args` | text | A `.py` file run with `-P`, and its arguments (they go after `--`). |
 | `extra_args` | text | Extra Blender command-line arguments. |
 | `stages` | list | Frame ranges with their own collections, see below. |
+| `preview` | true / false | Preview quality, see below. |
+| `preview_pct`, `preview_samples`, `preview_thr` | whole number, whole number, text | Preview picture size in % of the file's resolution (default 40), samples (100), noise threshold (`"0.03"`, `"0"` = off). |
 | `lock` | true / false | Render exactly as saved in the file; every other field of the job is ignored. |
 | `enabled` | true / false | false: the job is added but switched off in the queue. |
 
@@ -103,19 +105,21 @@ Collection names must match the file exactly. If you don't know them, ask.
 
 ### Preview quality without touching the file
 
+`"preview": true` renders a quick look: a smaller picture and fewer samples, set in memory only. The
+frames go to a `_preview` subfolder of the output folder, so full-quality frames are never overwritten.
+
 ```json
 {
   "blnd_crunch_jobs": 1,
   "jobs": [
     {
       "blend_path": "C:\\projects\\demo\\scene.blend",
-      "name": "scene PREVIEW",
-      "samples": 100,
-      "adaptive": "on",
-      "adaptive_thr": "0.03",
-      "py_code": "bpy.context.scene.render.resolution_percentage = 40",
-      "out_dir": "C:\\renders\\demo_preview",
-      "out_name": "prev_####"
+      "out_dir": "C:\\renders\\demo",
+      "out_name": "shot_####",
+      "preview": true,
+      "preview_pct": 40,
+      "preview_samples": 100,
+      "preview_thr": "0.03"
     }
   ]
 }
@@ -143,6 +147,25 @@ fields can't express what is needed.
 - `raw_shell` is `"ps"` (PowerShell) or `"cmd"`.
 - Start Blender with plain `blender`.
 - Progress is read from Blender's own output, so keep `-s` / `-e` or `-f` in the command when you can.
+
+## Recipes
+
+The tool keeps recipes as small files in a `recipes` folder next to it. If the person asks you to write
+one, there are two kinds:
+
+- A **queue recipe** is exactly a jobs text (above) with a `"name"` added at the top level.
+- A **settings recipe** holds settings without any paths and can be applied to any job:
+
+```json
+{
+  "blnd_crunch_recipe": 1,
+  "name": "EXR 16 alpha",
+  "settings": { "format_override": "OPEN_EXR", "fmt_depth": "16", "alpha": true }
+}
+```
+
+`settings` takes the same fields as a job, except paths and names (`blend_path`, `name`, `out_dir`,
+`script_path`), raw commands, `enabled` and `lock`. The person saves it as a `.json` file in that folder.
 
 ## Changing an existing queue
 

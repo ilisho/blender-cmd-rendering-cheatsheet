@@ -620,6 +620,7 @@
         <button class="btn btn-blue btn-sm" onclick="browseBlends()" title="Pick .blend files to add to the queue">+ ADD .BLEND FILES</button>
         <button class="btn btn-sm" onclick="addRawJob()" title="Add a RAW / FREEHAND job: paste any CMD or PowerShell command and the queue runs it">+ RAW JOB</button>
         <button class="btn btn-sm" onclick="openDropZone()" title="Small always-on-top window that accepts dragged files and folders with their full paths (100% reliable)">&#8681; DROP ZONE</button>
+        <button class="btn btn-sm" onclick="openRecipes()" title="Your saved settings and saved queues (files in the recipes folder next to the tool)">&#9733; RECIPES</button>
         <button class="btn btn-sm" onclick="openImport()" title="Paste jobs as text: what EXPORT gives (also after an AI edited it), or plain Blender commands. You see what will be added before anything changes">&#8681; IMPORT</button>
         <button class="btn btn-sm" onclick="exportQueue()" title="Copy the whole queue as text - paste it into a chat with an AI (give it AGENT_GUIDE.md), or keep it. IMPORT reads it back">&#8679; EXPORT</button>
         <button class="btn btn-sm" onclick="copyCmd('__ALL__', 'cmd')" title="Copy the whole queue as one CMD command (&&)">COPY BATCH CMD</button>
@@ -727,6 +728,37 @@
     <div class="modal-btns">
       <button class="btn btn-sm" onclick="closeRawModal()">CANCEL</button>
       <button class="btn btn-sm btn-blue" id="rawModalOk" onclick="rawConvertApply()">CONVERT</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="recipesModal" onclick="if(event.target===this)closeRecipes()">
+  <div class="modal-box">
+    <div class="modal-title">RECIPES</div>
+    <div style="padding: 10px 12px 0; color: var(--muted); font-size: 0.85em;">SETTINGS recipes hold no paths: apply them from the RECIPE menu on any job. QUEUE recipes are saved queues: LOAD adds their jobs. They are plain files in the recipes folder - copy them to another PC to share.</div>
+    <div class="modal-body" id="recipesBody" style="white-space: normal;"></div>
+    <div style="padding: 0 12px 10px; display:flex; gap:6px; align-items:center;">
+      <input type="text" id="recipeQueueName" maxlength="60" spellcheck="false" placeholder="name for the current queue..." style="flex:1; min-width:0;" />
+      <button class="btn btn-sm" onclick="recipeSaveQueue()" title="Save the whole current queue as a QUEUE recipe">SAVE QUEUE AS RECIPE</button>
+    </div>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="api('/api/recipes/open', {})" title="Open the recipes folder">&#128194; OPEN FOLDER</button>
+      <button class="btn btn-sm" onclick="loadRecipes(true)">REFRESH</button>
+      <button class="btn btn-sm btn-blue" onclick="closeRecipes()">CLOSE</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="recipeSaveModal" onclick="if(event.target===this)closeRecipeSave()">
+  <div class="modal-box" style="width: min(620px, 92vw);">
+    <div class="modal-title">SAVE SETTINGS AS RECIPE</div>
+    <div style="padding: 10px 12px 0; display:flex; gap:6px; align-items:center;">
+      <span class="field-lbl">NAME:</span>
+      <input type="text" id="recipeName" maxlength="60" spellcheck="false" placeholder="e.g. EXR 16 alpha" style="flex:1; min-width:0;" />
+    </div>
+    <div style="padding: 8px 12px 0; color: var(--muted); font-size: 0.85em;">Tick what the recipe should set. Unticked settings are left alone when you apply it. Paths are never saved.</div>
+    <div class="modal-body" id="recipeSaveBody" style="white-space: normal;"></div>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="closeRecipeSave()">CANCEL</button>
+      <button class="btn btn-sm btn-blue" onclick="recipeSaveApply()">SAVE RECIPE</button>
     </div>
   </div>
 </div>
@@ -1863,6 +1895,7 @@ function renderState(st) {
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm ${locked ? 'btn-red' : ''}" onclick="updJob('${j.id}', {lock: ${!locked}})" title="${locked ? 'LOCKED: renders 100% as saved in the .blend, every field is ignored (your values are kept). Click to unlock and edit.' : 'Lock this job to the .blend: render exactly as saved in the file, ignore every field below. Your values are kept for when you unlock.'}">${locked ? '&#128274; LOCKED TO .BLEND' : '&#128275; LOCK TO .BLEND'}</button>`}
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" ${locked ? 'disabled' : ''} title="Throw away your changes on this job and refill every field with the .blend's own values">RESET TO FILE</button>`}
             ${j.render_mode === 'raw' && !j.blend_path ? '' : `<button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>`}
+            ${j.render_mode === 'raw' ? '' : recipeMenu(j)}
             <button class="btn btn-sm" onclick="openJobFolder('${j.id}', 'blend')" title="Open the folder of the .blend file (the file is selected)">&#128194; FILE</button>
             <button class="btn btn-sm" onclick="openJobFolder('${j.id}', 'out')" title="Open the folder the frames are rendered into">&#128194; OUT</button>
             ${j.render_mode === 'raw' ? `<button class="btn btn-sm" onclick="copyCmd('${j.id}', '${(j.raw_shell || 'ps') === 'cmd' ? 'cmd' : 'ps'}')" title="Copy the command exactly as typed">COPY</button>` : `<button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
@@ -1933,6 +1966,15 @@ function renderState(st) {
             <input type="checkbox" ${j.alpha ? 'checked' : ''} onchange="updJob('${j.id}', {alpha: this.checked})" />
             <span class="field-lbl" style="color:var(--text);">ALPHA</span>
           </label>
+          <label class="field-grp" style="cursor:pointer;" title="PREVIEW quality for a quick look: a smaller picture and fewer samples, set in memory only. The frames go to a _preview subfolder of the output folder, so full-quality frames are never overwritten. OFF = full quality as set in the job / the .blend">
+            <input type="checkbox" ${j.preview ? 'checked' : ''} onchange="updJob('${j.id}', {preview: this.checked})" />
+            <span class="field-lbl" style="color:${j.preview ? 'var(--orange-hi)' : 'var(--text)'};">PREVIEW</span>
+          </label>
+          ${j.preview ? `<div class="field-grp" title="PREVIEW quality: picture size in % of the .blend's resolution, samples, noise threshold (0 = off)">
+            <input type="text" class="num-inp" style="width:44px" value="${esc(j.preview_pct ?? 40)}" onchange="updJob('${j.id}', {preview_pct: parseInt(this.value) || 40})" /><span class="field-lbl">%</span>
+            <input type="text" class="num-inp" style="width:54px" value="${esc(j.preview_samples ?? 100)}" onchange="updJob('${j.id}', {preview_samples: parseInt(this.value) || 100})" /><span class="field-lbl">SMP</span>
+            <input type="text" class="num-inp" style="width:54px" value="${esc(j.preview_thr ?? '0.03')}" onchange="updJob('${j.id}', {preview_thr: this.value})" /><span class="field-lbl">THR</span>
+          </div>` : ''}
           <div class="field-grp">
             <span class="field-lbl" title="Extra Blender command-line arguments (optional, for advanced use). Usually empty">FLAGS:</span>
             <input type="text" class="extra-inp" value="${esc(j.extra_args)}" placeholder="-- --cycles-device OPTIX" title="Extra Blender command-line arguments (optional)" onchange="updJob('${j.id}', {extra_args: this.value})" />
@@ -2460,6 +2502,101 @@ async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
 async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
+// ================= RECIPES: saved settings / saved queues =================
+let recipes = [];                 // from the server: [{file, name, kind, count, keys}]
+const rEsc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+const RECIPE_LABELS = {
+  samples: 'SAMPLES', engine: 'ENGINE', format_override: 'FORMAT', fmt_color: 'COLOR', fmt_depth: 'DEPTH', fmt_codec: 'CODEC', fmt_quality: 'QUALITY',
+  fmt_compression: 'COMPRESSION', alpha: 'ALPHA', skip_existing: 'SKIP EXISTING', persistent: 'PERSISTENT', adaptive: 'NOISE THR on/off', adaptive_thr: 'NOISE THR value',
+  denoise: 'DENOISE', preview: 'PREVIEW', preview_pct: 'PREVIEW %', preview_samples: 'PREVIEW SAMPLES', preview_thr: 'PREVIEW THR', py_code: 'EXTRA PYTHON', extra_args: 'FLAGS',
+  script_args: 'SCRIPT ARGUMENTS', render_mode: 'MODE', frame_start: 'START', frame_end: 'END', frame_step: 'STEP', single_frame: 'FRAME', scene_name: 'SCENE', out_name: 'OUT NAME', stages: 'STAGES',
+};
+const RECIPE_OFF = ['render_mode', 'frame_start', 'frame_end', 'frame_step', 'single_frame', 'scene_name', 'out_name', 'stages', 'preview_pct', 'preview_samples', 'preview_thr'];   // unticked at first
+const RECIPE_DEF = { samples: 0, engine: 'SCENE', format_override: 'SCENE', render_mode: 'scene', frame_step: 1, fmt_quality: 0 };
+async function loadRecipes(redraw) {
+  try { const r = await api('/api/recipes/list', {}); recipes = (r && r.recipes) || []; } catch (e) {}
+  lastQueueSig = ''; renderState(appState);
+  if (redraw) renderRecipes();
+}
+function recipeMenu(j) {
+  const st = recipes.filter(r => r.kind === 'settings');
+  return `<select class="btn btn-sm" style="max-width:108px" title="RECIPE: put saved settings on this job, or save this job's settings as a recipe" onchange="recipePick('${j.id}', this)">
+    <option value="">&#9733; RECIPE</option>
+    ${st.map(r => `<option value="f:${rEsc(r.file)}" title="${rEsc(r.keys.map(k => RECIPE_LABELS[k] || k).join(', '))}">${rEsc(r.name)}</option>`).join('')}
+    <option value="save">+ SAVE AS RECIPE...</option>
+  </select>`;
+}
+async function recipePick(id, sel) {
+  const v = sel.value; sel.value = '';
+  if (v === 'save') return openRecipeSave(id);
+  if (!v.startsWith('f:')) return;
+  const r = await api('/api/recipes/apply', { id, file: v.slice(2) });
+  showToast(r.ok ? `RECIPE APPLIED: ${r.name} (${r.count} SETTING(S))` : (r.msg || 'RECIPE NOT APPLIED'));
+  if (!r.ok) loadRecipes(false);
+}
+let recipeSaveId = null;
+function recipeVal(k, v) { return k === 'stages' ? `${v.length} stage(s)` : k === 'py_code' ? String(v).split('\n')[0].slice(0, 50) + (String(v).length > 50 ? '...' : '') : v === true ? 'ON' : v === false ? 'OFF' : String(v); }
+function openRecipeSave(id) {
+  const j = (appState.queue || []).find(x => x.id === id);
+  if (!j) return;
+  recipeSaveId = id;
+  const keys = Object.keys(RECIPE_LABELS).filter(k => {
+    const v = j[k], d = RECIPE_DEF[k];
+    if (v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length)) return false;
+    if (d !== undefined && v === d) return false;
+    if (k.startsWith('preview_') && !j.preview) return false;
+    if (['frame_start', 'frame_end', 'frame_step'].includes(k) && (j.render_mode || 'scene') !== 'anim') return false;
+    if (k === 'single_frame' && j.render_mode !== 'single') return false;
+    if (k === 'engine' && v === j.scene_engine) return false;
+    if (k === 'scene_name' && v === j.blend_scene) return false;
+    return true;
+  });
+  document.getElementById('recipeSaveBody').innerHTML = keys.length
+    ? keys.map(k => `<label style="display:flex; gap:8px; padding:3px 0; cursor:pointer;"><input type="checkbox" data-k="${k}" ${RECIPE_OFF.includes(k) && !(k.startsWith('preview_') && j.preview) ? '' : 'checked'} /><span style="min-width:150px; color:var(--orange-hi);">${RECIPE_LABELS[k]}</span><span>${rEsc(recipeVal(k, j[k]))}</span></label>`).join('')
+    : 'This job has no settings of its own yet - everything comes from the .blend. Change something on the job first.';
+  document.getElementById('recipeName').value = '';
+  document.getElementById('recipeSaveModal').classList.add('on');
+  document.getElementById('recipeName').focus();
+}
+function closeRecipeSave() { document.getElementById('recipeSaveModal').classList.remove('on'); recipeSaveId = null; }
+async function recipeSaveApply() {
+  const keys = [...document.querySelectorAll('#recipeSaveBody input[data-k]:checked')].map(x => x.dataset.k);
+  const r = await api('/api/recipes/save', { kind: 'settings', id: recipeSaveId, name: document.getElementById('recipeName').value, keys });
+  if (!r.ok) { showToast(r.msg || 'NOT SAVED'); return; }
+  closeRecipeSave(); showToast('RECIPE SAVED'); loadRecipes(false);
+}
+function openRecipes() { document.getElementById('recipesModal').classList.add('on'); renderRecipes(); loadRecipes(true); }
+function closeRecipes() { document.getElementById('recipesModal').classList.remove('on'); }
+let recipeDelArm = '';            // DELETE needs a second click on the same recipe
+function renderRecipes() {
+  const el = document.getElementById('recipesBody');
+  if (!recipes.length) { el.textContent = 'No recipes yet. Save one from a job (RECIPE menu, + SAVE AS RECIPE...) or save the queue below.'; return; }
+  el.innerHTML = recipes.map(r => `<div style="display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid #222;">
+      <span class="badge ${r.kind === 'bad' ? 'b-error' : 'b-ready'}" style="min-width:70px; text-align:center;">${r.kind === 'settings' ? 'SETTINGS' : r.kind === 'queue' ? 'QUEUE' : 'BROKEN'}</span>
+      <span style="flex:1; min-width:0;"><b>${rEsc(r.name)}</b><br><span style="color:var(--muted); font-size:0.9em;">${r.kind === 'settings' ? rEsc(r.keys.map(k => RECIPE_LABELS[k] || k).join(', ')) : r.kind === 'queue' ? r.count + ' job(s)' : rEsc(r.error || 'not a recipe')} &middot; ${rEsc(r.file)}</span></span>
+      ${r.kind === 'queue' ? `<button class="btn btn-sm btn-blue" onclick="recipeLoad(${jsArg(r.file)})" title="Add these jobs to the queue">LOAD</button>` : ''}
+      <button class="btn btn-sm ${recipeDelArm === r.file ? 'btn-red' : ''}" onclick="recipeDelete(${jsArg(r.file)})" title="Delete this recipe file">${recipeDelArm === r.file ? 'SURE?' : 'DELETE'}</button>
+    </div>`).join('');
+}
+async function recipeLoad(file) {
+  const r = await api('/api/recipes/load', { file });
+  showToast(r.ok ? `ADDED ${r.count} JOB(S) FROM ${r.name}` : (r.msg || 'NOT LOADED'));
+  if (r.ok) closeRecipes();
+}
+async function recipeDelete(file) {
+  if (recipeDelArm !== file) { recipeDelArm = file; renderRecipes(); return; }
+  recipeDelArm = '';
+  const r = await api('/api/recipes/delete', { file });
+  if (!r.ok) showToast(r.msg || 'NOT DELETED');
+  loadRecipes(true);
+}
+async function recipeSaveQueue() {
+  const inp = document.getElementById('recipeQueueName');
+  const r = await api('/api/recipes/save', { kind: 'queue', name: inp.value });
+  if (!r.ok) { showToast(r.msg || 'NOT SAVED'); return; }
+  inp.value = ''; showToast('QUEUE SAVED AS RECIPE'); loadRecipes(true);
+}
+
 // ================= IMPORT / EXPORT: jobs as text =================
 let importChecked = null;       // the exact text CHECK looked at; ADD TO QUEUE adds only that
 function openImport() { document.getElementById('importModal').classList.add('on'); importDirty(); document.getElementById('importText').focus(); }
@@ -2567,6 +2704,7 @@ async function openDropZone() {
 (async () => {
   const init = await api('/api/state');
   renderState(init);
+  loadRecipes(false);
   (init.logs || []).forEach(appendLog);
 
   const es = new EventSource('/api/events');
