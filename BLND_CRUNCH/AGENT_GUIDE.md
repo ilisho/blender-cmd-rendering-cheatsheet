@@ -176,6 +176,8 @@ change made, in the same order, so they can import it as it is. Say in one line 
 
 - Do only what was asked. Don't add steps on your own (a bake, a cleanup, a shutdown command, a
   different output format). If you think one is needed, ask first.
+- Never save the `.blend`: no `save_mainfile` / `save_as_mainfile` in `py_code`, scripts or raw commands.
+  A render job changes things in memory only. The tool refuses to start a job whose code saves a file.
 - Keep it short: leave out fields that keep the file's value.
 - The tool does not check that collections, scenes or scripts exist in the file; a wrong name shows up
   only when the render runs. A missing `.blend` file is flagged at import.

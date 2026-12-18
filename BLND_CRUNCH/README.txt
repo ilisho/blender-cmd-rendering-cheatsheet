@@ -9,6 +9,9 @@ v0.9.15: RECIPES: save a job's settings (no paths) and put them on any other job
          Before a render continues (SKIP EXISTING, RESUME, after a crash) the last frame files are checked:
          an empty or cut-off one is kept as *.broken and rendered again instead of being skipped.
          SCRIPT (-P) takes several .py files, separated by ; - they run in that order (the + button adds one).
+         SAVE GUARD: a job whose own code (EXTRA PYTHON, a SCRIPT file, a RAW command, FLAGS) holds a command
+         that saves a .blend is marked in red and is NOT started, unless you press ALLOW SAVE on that job.
+         The tool itself never saves a .blend.
 v0.9.14: IMPORT / EXPORT: the queue as text. EXPORT copies it; IMPORT reads it back (also after an AI
          assistant edited it) or reads plain Blender commands, and shows every command before adding.
          AGENT_GUIDE.md: give this file to an AI assistant so it writes jobs the tool accepts.

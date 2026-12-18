@@ -404,6 +404,64 @@ def push_state(force=True):
     broadcast("state", data)
 
 
+# ================= SAVE GUARD: a render job must never save a .blend =================
+# The tool itself never saves a .blend. But your own code can: EXTRA PYTHON, a SCRIPT (-P) file, a RAW
+# command, FLAGS. A job whose code holds a save command is not started (unless you allow it for that job).
+SAVE_RE = re.compile(r"save_as_mainfile|save_mainfile|\bwm\s*\.\s*save_|libraries\s*\.\s*write\s*\(", re.I)
+_SCRIPT_SAVE_CACHE = {}
+_RAW_SCRIPTS = {}
+
+
+def _script_saves(path):
+    """Does this .py file hold a save command? Cached by size + modified time."""
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime)
+        if key not in _SCRIPT_SAVE_CACHE:
+            if len(_SCRIPT_SAVE_CACHE) > 300:
+                _SCRIPT_SAVE_CACHE.clear()
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                _SCRIPT_SAVE_CACHE[key] = bool(SAVE_RE.search(f.read(3000000)))
+        return _SCRIPT_SAVE_CACHE[key]
+    except OSError:
+        return False
+
+
+def job_saves(job):
+    """Where a job would save a .blend: list of places ('EXTRA PYTHON', 'SCRIPT x.py', ...). [] = nowhere found."""
+    out = []
+    if job.get("render_mode") == "raw":
+        if SAVE_RE.search(job.get("raw_cmd") or ""):
+            out.append("the RAW command")
+        for m in re.finditer(r"""[^\s"'<>|;&]+\.py\b|"[^"\n]+\.py"|'[^'\n]+\.py'""", job.get("raw_cmd") or "", re.I):
+            sp = m.group(0).strip("\"'")
+            if ntpath.isabs(sp) and _script_saves(sp):
+                out.append("SCRIPT " + ntpath.basename(sp))
+        key = (job.get("raw_cmd") or "", job.get("raw_shell") or "ps")
+        if key not in _RAW_SCRIPTS:                        # scripts given through variables: ask the command reader
+            if len(_RAW_SCRIPTS) > 200:
+                _RAW_SCRIPTS.clear()
+            try:
+                res = parse_raw_command(key[0][:200000], key[1], half_open=True)
+                _RAW_SCRIPTS[key] = [sp for jf in (res.get("jobs") or []) for sp in job_scripts(jf)] if res.get("ok") else []
+            except Exception:
+                _RAW_SCRIPTS[key] = []
+        for sp in _RAW_SCRIPTS[key]:
+            if _script_saves(sp):
+                out.append("SCRIPT " + ntpath.basename(sp))
+        return list(dict.fromkeys(out))
+    if job.get("lock"):
+        return out                                         # LOCK: none of the job's own code runs
+    if SAVE_RE.search(job.get("py_code") or ""):
+        out.append("EXTRA PYTHON")
+    if SAVE_RE.search(job.get("extra_args") or "") or SAVE_RE.search(job.get("script_args") or ""):
+        out.append("FLAGS / ARGS")
+    for sp in job_scripts(job):
+        if _script_saves(sp):
+            out.append("SCRIPT " + ntpath.basename(sp))
+    return out
+
+
 _FOLDER_CACHE = {}
 
 
@@ -492,7 +550,7 @@ def state_snapshot(now=None):
             "active_job_id": STATE["active_job_id"],
             "countdown_sec": STATE["countdown_sec"],
             "queue": [dict(j, cmd_preview=_preview(j), cmd_preview_ps=_preview(j, "ps"),
-                           gen_cmd=_gen_cmd(j, "cmd"), gen_cmd_ps=_gen_cmd(j, "ps"), out_share=_share.get(j["id"]))
+                           gen_cmd=_gen_cmd(j, "cmd"), gen_cmd_ps=_gen_cmd(j, "ps"), out_share=_share.get(j["id"]), saves=job_saves(j))
                       for j in STATE["queue"]],
             "blenders": STATE.get("blenders", []),
             "update": STATE.get("update", {}),
@@ -2440,6 +2498,16 @@ def render_worker():
             missing = (not is_raw) and not os.path.exists(job["blend_path"])
             if missing:
                 job["status"] = "error"
+        saves = [] if missing or job.get("allow_save") else job_saves(job)
+        if saves:
+            with STATE_LOCK:
+                job["status"] = "error"
+            push_log(f"[BLOCKED] {job['name']} was NOT started: its code would save a .blend file (found in: {', '.join(saves)}). "
+                     "Remove the save command - or, if you really want it, press ALLOW SAVE on that job.", "err")
+            push_state()
+            tg_err += 1
+            tg_send(f"{tg_pc()}: render NOT started - {tg_job_label(job, job_index, job_count)}: its code would save the .blend file.")
+            continue
         if missing:
             push_log(f"[ERROR] .blend file not found: {job['blend_path']}", "err")
             push_state()
@@ -3333,6 +3401,10 @@ class Handler(BaseHTTPRequestHandler):
                 if res.get("ok"):                          # what each job will run, for the preview
                     with STATE_LOCK:
                         bexe = STATE["blender_exe"]
+                    for n, j in enumerate(port_make_jobs(res), 1):
+                        sv = job_saves(j)
+                        if sv:
+                            res.setdefault("notes", []).insert(0, f"job {n} WOULD SAVE A .BLEND FILE (found in: {', '.join(sv)}) - the tool will refuse to start it")
                     res["preview"] = [(j.get("name") or ntpath.basename(j.get("blend_path", "")) or "job", job_cmd_text(j, "ps" if j.get("render_mode") == "raw" else (res.get("shell") or "ps"), bexe))
                                       for j in port_make_jobs(res)]
                 self._send_json(res)
@@ -3409,7 +3481,7 @@ class Handler(BaseHTTPRequestHandler):
                 "skip_existing", "alpha", "fmt_quality", "fmt_compression", "fmt_depth", "fmt_codec", "py_code",
                 "persistent", "adaptive", "adaptive_thr", "denoise", "raw_cmd", "raw_shell", "name", "fmt_color", "lock",
                 "stages", "script_path", "script_args", "preview", "preview_pct", "preview_samples", "preview_thr",
-                "extra_args", "enabled", "status"
+                "extra_args", "enabled", "status", "allow_save"
             )
             with STATE_LOCK:
                 job = next((j for j in STATE["queue"] if j["id"] == jid), None)

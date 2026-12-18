@@ -1889,6 +1889,10 @@ function renderState(st) {
             <span class="badge ${bClass}" title="${j.status === 'paused' ? 'Paused - LAUNCH / RESUME continues from this frame. RESET starts over.' : ''}">${j.status === 'paused' ? `PAUSED @ ${j.resume_at ?? '?'}` : j.status}</span>
             <span class="job-name">${esc(j.name)}</span>
             <span class="job-path" title="${esc(j.blend_path)}">${esc(j.blend_path)}</span>
+            ${j.saves && j.saves.length ? (j.allow_save
+              ? `<span class="badge b-error" style="cursor:pointer;" title="This job's code saves a .blend file (found in: ${esc(j.saves.join(', '))}). You allowed it for this job. Click to block it again" onclick="updJob('${j.id}', {allow_save: false})">&#9888; SAVES A .BLEND - ALLOWED</span>`
+              : `<span class="badge b-error" title="This job's code holds a command that saves a .blend file (found in: ${esc(j.saves.join(', '))}). The tool will NOT start this job. Remove the save command from that code">&#9940; WOULD SAVE A .BLEND (${esc(j.saves.join(', '))}) - BLOCKED</span>
+                 <button class="btn btn-sm" onclick="updJob('${j.id}', {allow_save: true})" title="Only if you really want this job to save the file (a bake script, for example)">ALLOW SAVE</button>`) : ''}
             ${j.render_mode === 'raw' && !(j.res && j.res !== '?') ? '' : `<span class="badge b-ready" style="opacity:0.85;" title="Resolution and output format saved in the .blend (read by PROBE)">${j.res && j.res !== '?' ? `${esc(j.res)} ${esc(j.format || '')}` : 'NOT PROBED YET'}</span>`}
           </div>
           <div style="display:flex;gap:4px;">
