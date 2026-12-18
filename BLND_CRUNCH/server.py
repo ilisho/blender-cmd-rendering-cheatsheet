@@ -1516,6 +1516,41 @@ def heal_broken_frames(job, resume_from=None):
     return resume_from
 
 
+def overwrite_check(queue):
+    """Before LAUNCH: which jobs would replace frame files that are already on disk?
+    -> [{"id", "name", "folder", "count", "first", "last", "locked"}]. RAW jobs can't be checked."""
+    found = []
+    for job in queue:
+        if not job.get("enabled") or job.get("status") not in ("ready", "paused", "probing", "error") or job.get("render_mode") == "raw":
+            continue
+        locked = bool(job.get("lock"))
+        if not locked and job.get("skip_existing"):
+            continue                                       # existing frames are skipped, never replaced
+        if (job.get("blend_flags") or {}).get("overwrite") is False:
+            continue                                       # Overwrite is off in the .blend itself
+        try:
+            folder = job_folders(job)[1]
+            if not folder or not os.path.isdir(folder):
+                continue
+            frames, rx = _job_frames(job), frame_file_re(job)
+            lo = job.get("resume_at") if job.get("status") == "paused" else None
+            hit = []
+            with os.scandir(folder) as it:
+                for e in it:
+                    m = rx.match(e.name)
+                    if not m or not e.name.lower().endswith(FRAME_EXT):
+                        continue
+                    fr = int(m.group(1))
+                    if (frames is None or fr in frames) and (lo is None or fr >= int(lo)):
+                        hit.append(fr)
+            if hit:
+                found.append({"id": job["id"], "name": job.get("name") or "?", "folder": folder, "count": len(hit),
+                              "first": min(hit), "last": max(hit), "locked": locked})
+        except Exception:
+            continue
+    return found
+
+
 def stage_frames_before(job, frame):
     """Frames of all stages that come before `frame` (already rendered when resuming there)."""
     done = set()
@@ -3598,10 +3633,31 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/render/start":
+            # Frames already on disk are never replaced without a yes: "ask" (default) / "yes" / "skip"
+            choice = body.get("overwrite") if body.get("overwrite") in ("yes", "skip") else "ask"
             with STATE_LOCK:
                 if STATE["status"] in ("running", "countdown", "aborting", "pausing"):
                     self._send_json({"ok": False, "msg": "Already running"})
                     return
+                snap_q = [dict(j) for j in STATE["queue"]]
+            over = overwrite_check(snap_q) if choice != "yes" else []
+            if over and choice == "ask":
+                self._send_json({"ok": False, "ask": over})
+                return
+            with STATE_LOCK:
+                if STATE["status"] in ("running", "countdown", "aborting", "pausing"):
+                    self._send_json({"ok": False, "msg": "Already running"})
+                    return
+                for o in over:                             # "skip": keep what is on disk
+                    job = next((j for j in STATE["queue"] if j["id"] == o["id"]), None)
+                    if not job:
+                        continue
+                    if o["locked"]:
+                        job["enabled"] = False             # a LOCKED job can't skip frames: leave it out
+                        push_log(f"[KEEP] {job.get('name')} is LOCKED TO .BLEND and can't skip existing frames - switched off, nothing replaced", "warn")
+                    else:
+                        job["skip_existing"] = True
+                        push_log(f"[KEEP] {job.get('name')}: SKIP EXISTING switched on - the {o['count']} frame(s) on disk stay as they are", "ok")
                 STATE["status"] = "running"     # claimed here, under the lock
             threading.Thread(target=render_worker, daemon=True).start()
             self._send_json({"ok": True})

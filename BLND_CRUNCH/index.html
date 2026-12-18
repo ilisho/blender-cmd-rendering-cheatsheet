@@ -775,6 +775,17 @@
     </div>
   </div>
 </div>
+<div class="modal-bg" id="overModal" onclick="if(event.target===this)closeOverModal()">
+  <div class="modal-box">
+    <div class="modal-title">REPLACE EXISTING FRAMES?</div>
+    <pre class="modal-body" id="overModalBody"></pre>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="closeOverModal()">CANCEL</button>
+      <button class="btn btn-sm btn-blue" onclick="overModalGo('skip')" title="Nothing on disk is replaced: only frames that are missing get rendered">KEEP THEM (SKIP EXISTING)</button>
+      <button class="btn btn-sm btn-red" onclick="overModalGo('yes')" title="Render these frames again and replace the files on disk">OVERWRITE</button>
+    </div>
+  </div>
+</div>
 <div class="modal-bg" id="folderModal" onclick="if(event.target===this)closeFolderModal()">
   <div class="modal-box">
     <div class="modal-title">CREATE OUTPUT FOLDER?</div>
@@ -2506,7 +2517,22 @@ async function saveSettings() {
     factory_startup: document.getElementById('factoryStartup').checked,
   });
 }
-async function startRender() { playBeep(1040, 0.07); await api('/api/render/start', {}); }
+// LAUNCH: if frames that are already on disk would be replaced, ask first.
+async function startRender(overwrite) {
+  playBeep(1040, 0.07);
+  const r = await api('/api/render/start', overwrite ? { overwrite } : {});
+  if (r && r.ask) {
+    const total = r.ask.reduce((a, x) => a + x.count, 0);
+    document.getElementById('overModalBody').textContent =
+      `${total} frame file(s) that are already on disk would be REPLACED:\n\n` +
+      r.ask.map(x => `   ${x.name}${x.locked ? '  (LOCKED TO .BLEND)' : ''}\n      ${x.count} file(s), frame ${x.first}${x.last !== x.first ? ' - ' + x.last : ''}, in ${x.folder}`).join('\n\n') +
+      `\n\nOVERWRITE: render them again and replace the files.\nKEEP THEM: switch SKIP EXISTING on for these jobs - only missing frames are rendered` +
+      (r.ask.some(x => x.locked) ? ' (a LOCKED job can\'t skip, it is switched off instead)' : '') + '.';
+    document.getElementById('overModal').classList.add('on');
+  } else if (r && r.ok === false && r.msg) showToast(r.msg);
+}
+function closeOverModal() { document.getElementById('overModal').classList.remove('on'); }
+function overModalGo(choice) { closeOverModal(); startRender(choice); }
 async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause', {}); showToast('PAUSING...'); }
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }

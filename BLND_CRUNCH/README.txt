@@ -12,6 +12,8 @@ v0.9.15: RECIPES: save a job's settings (no paths) and put them on any other job
          SAVE GUARD: a job whose own code (EXTRA PYTHON, a SCRIPT file, a RAW command, FLAGS) holds a command
          that saves a .blend is marked in red and is NOT started, unless you press ALLOW SAVE on that job.
          The tool itself never saves a .blend.
+         LAUNCH asks before replacing frames that are already on disk: OVERWRITE, KEEP THEM (switches SKIP
+         EXISTING on) or CANCEL. RAW jobs can not be checked this way.
 v0.9.14: IMPORT / EXPORT: the queue as text. EXPORT copies it; IMPORT reads it back (also after an AI
          assistant edited it) or reads plain Blender commands, and shows every command before adding.
          AGENT_GUIDE.md: give this file to an AI assistant so it writes jobs the tool accepts.
