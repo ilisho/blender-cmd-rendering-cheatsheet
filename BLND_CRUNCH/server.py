@@ -1372,7 +1372,8 @@ def stage_info(job):
     return min(x["start"] for x in st), max(x["end"] for x in st), sum(x["end"] - x["start"] + 1 for x in st)
 
 
-MOVIE_EXT = (".mp4", ".mkv", ".avi", ".mov", ".webm", ".ogv", ".mpg", ".mpeg", ".dv", ".flv")
+# only picture files Blender writes as frames are ever checked / set aside
+FRAME_EXT = (".png", ".jpg", ".jpeg", ".exr", ".tif", ".tiff", ".webp", ".avif", ".bmp", ".tga", ".jp2", ".j2c", ".dpx", ".cin", ".hdr", ".rgb", ".sgi")
 
 
 def frame_file_re(job):
@@ -1423,7 +1424,7 @@ def heal_broken_frames(job, resume_from=None):
         with os.scandir(folder) as it:
             for e in it:
                 m = rx.match(e.name)
-                if m and e.is_file() and not e.name.lower().endswith(MOVIE_EXT):
+                if m and e.name.lower().endswith(FRAME_EXT) and e.is_file():
                     st = e.stat()
                     files.append((int(m.group(1)), e.path, st.st_size, st.st_mtime))
         if not files:
