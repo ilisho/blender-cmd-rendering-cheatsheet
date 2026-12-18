@@ -983,10 +983,18 @@ def port_export(jobs):
         else:
             base = new_job_fields(j.get("blend_path", ""))
             d = {"blend_path": j.get("blend_path", "")}
+            mode = j.get("render_mode") or "scene"
+            skip = {"blend_path", "raw_cmd", "raw_shell", "enabled"}
+            # frame fields the mode doesn't use only hold what READ FILE found in the .blend - leave them out
+            skip |= {"scene": {"frame_start", "frame_end", "frame_step", "single_frame"}, "single": {"frame_start", "frame_end", "frame_step"}}.get(mode, {"single_frame"})
+            if (j.get("engine") or "SCENE") in ("SCENE", j.get("scene_engine")):
+                skip.add("engine")                         # the file's own engine
+            if j.get("scene_name") and j.get("scene_name") == j.get("blend_scene"):
+                skip.add("scene_name")                     # the scene that is active in the file anyway
             for k in PORT_KEYS:
-                if k in ("blend_path", "raw_cmd", "raw_shell", "enabled"):
+                if k in skip:
                     continue
-                if k in j and j[k] != base.get(k) and not (j[k] in (None, "") and base.get(k) in (None, "", 0)):
+                if k in j and j[k] != base.get(k) and not (j[k] in (None, "", False) and base.get(k) in (None, "", 0, False)):
                     d[k] = j[k]
         if not j.get("enabled", True):
             d["enabled"] = False
