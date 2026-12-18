@@ -929,14 +929,15 @@ def folder_plan(folder):
     """What OPEN does with an output folder: ('open', folder) / ('create', nearest existing parent) /
     ('nowhere', reason). Only a full path whose drive (or network share) exists can be created."""
     if not folder or not ntpath.isabs(folder) or ".." in re.split(r"[\\/]", folder):
-        return "nowhere", "The output path is not a full path on this PC"
+        return "nowhere", "OUT is not a full path (like C:\\renders\\shot) - can't tell where that folder is: " + (folder or "(empty)")
     if os.path.isdir(folder):
         return "open", folder
     if os.path.exists(folder):
         return "nowhere", "A file with this name is in the way: " + folder
     drive = ntpath.splitdrive(folder)[0]
     if not drive or not os.path.isdir(drive + "\\"):
-        return "nowhere", f"Drive {drive or '?'} does not exist on this PC. Set another OUT folder."
+        what = f"Network folder {drive} can't be reached from" if drive.startswith(("\\\\", "//")) else f"Drive {drive or '?'} does not exist on"
+        return "nowhere", f"{what} this PC. Set another OUT folder."
     parent = folder
     while True:
         up = ntpath.dirname(parent)
@@ -2155,8 +2156,9 @@ def render_worker():
                             hit = [m for m in smp_marks if a_ * 100 >= m * b_]
                             if hit:
                                 smp_marks.difference_update(hit)
-                                if b_ >= 16 and frame_t0 and (time.time() - frame_t0) * b_ / a_ >= 10:
-                                    smp_log = f"   frame {cf}: samples {a_}/{b_} ({max(hit)}%), {int(time.time() - frame_t0)}s so far"
+                                # (a_ < b_: Blender sometimes reports the samples only when the frame is done)
+                                if a_ < b_ and b_ >= 16 and frame_t0 and (time.time() - frame_t0) * b_ / a_ >= 10:
+                                    smp_log = f"   frame {cf}: samples {a_}/{b_} ({a_ * 100 // b_}%), {int(time.time() - frame_t0)}s so far"
                         m_tile = TILE_RE.search(line)
                         if m_tile:
                             g = m_tile.groups()
