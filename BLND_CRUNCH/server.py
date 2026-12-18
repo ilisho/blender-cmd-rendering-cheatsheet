@@ -200,6 +200,7 @@ def clean_ui(d, base=None):
         if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi:
             out[k] = cast(v)
     num("zoom", 0.8, 2.0, lambda v: round(float(v), 1))
+    num("split", 0.15, 0.85, lambda v: round(float(v), 3))    # the bar between the queue and the log
     num("w", 480, 12000); num("h", 360, 12000)
     num("x", -20000, 20000); num("y", -20000, 20000)
     if isinstance(d.get("max"), bool):

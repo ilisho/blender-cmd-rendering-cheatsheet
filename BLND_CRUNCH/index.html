@@ -401,10 +401,10 @@
   #mascotCanvas {
     image-rendering: pixelated;
     image-rendering: crisp-edges;
-    flex: 1;
-    min-height: 0;
+    flex: 1 1 0;
+    height: 0;                 /* she takes the room that is left; she never forces the row to be tall */
+    min-height: 130px;
     max-width: 100%;
-    height: 100%;
     object-fit: contain;
     display: block;
   }
@@ -483,9 +483,14 @@
   /* === SMALL WINDOW / BIG TEXT SIZE: nothing is cut off - the whole window scrolls instead === */
   body { overflow: auto; min-width: 480px; }           /* never squeezed narrower than this: it scrolls sideways instead */
   .workspace { flex: 1 0 auto; }                       /* never squeezed below what its panels need */
-  .queue-panel { flex: 1 1 0; min-height: min-content; }
+  .queue-panel { flex: var(--split, 0.444) 1 0; min-height: min-content; }
   .queue-list { flex: 1 1 0; min-height: 120px; }      /* long queues still scroll inside the panel */
-  .exec-row { flex: 1.25 1 0; min-height: min-content; }
+  .exec-row { flex: calc(1 - var(--split, 0.444)) 1 0; min-height: min-content; }
+  /* the bar between the queue and the log: drag it up / down */
+  .split-bar { flex: 0 0 8px; margin: -6px 0; cursor: row-resize; position: relative; touch-action: none; }
+  .split-bar::after { content: ''; position: absolute; left: 50%; top: 2px; width: 70px; height: 4px; margin-left: -35px; border-top: 1px solid #555; border-bottom: 1px solid #555; opacity: 0.7; }
+  .split-bar:hover::after, .split-bar.drag::after { border-color: var(--orange); opacity: 1; }
+  body.split-drag { cursor: row-resize; user-select: none; }
   .exec-panel { min-height: min-content; }
   .console-box { flex: 1 1 0; min-height: 90px; }      /* the log keeps a few lines, and scrolls inside */
 
@@ -628,6 +633,8 @@
     </div>
     <div class="queue-list" id="queueList"></div>
   </div>
+
+  <div class="split-bar" id="splitBar" title="Drag up / down to give the queue or the log more room. Double-click: back to normal"></div>
 
   <!-- PROGRESS, CONSOLE & PIXEL MASCOT ROW -->
   <div class="exec-row">
@@ -922,9 +929,43 @@ function uiZoom(dir) {
 applyUiZoom();
 // The browser forgot the text size (cleared data / another browser)? Take the one saved in the tool's settings.
 let uiSynced = false;
+// The bar between the queue and the log. split = the queue's share of the height (0.15 .. 0.85).
+const SPLIT_DEF = 0.444;
+let uiSplit = SPLIT_DEF;
+try { uiSplit = parseFloat(localStorage.getItem('crunch_ui_split')) || SPLIT_DEF; } catch (e) {}
+function applyUiSplit() {
+  uiSplit = Math.min(0.85, Math.max(0.15, uiSplit));
+  document.documentElement.style.setProperty('--split', uiSplit.toFixed(3));
+}
+function saveUiSplit() {
+  try { localStorage.setItem('crunch_ui_split', String(uiSplit)); } catch (e) {}
+  api('/api/ui', { split: Math.round(uiSplit * 1000) / 1000 }).catch(() => {});
+}
+(() => {
+  applyUiSplit();
+  const bar = document.getElementById('splitBar');
+  if (!bar) return;
+  let on = false, lastTap = 0, downY = 0, moved = false;
+  bar.addEventListener('pointerdown', e => {
+    if (e.timeStamp - lastTap < 450) { lastTap = 0; on = false; uiSplit = SPLIT_DEF; applyUiSplit(); saveUiSplit(); e.preventDefault(); return; }   // double-click
+    downY = e.clientY; moved = false; on = true; bar.setPointerCapture(e.pointerId); bar.classList.add('drag'); document.body.classList.add('split-drag'); e.preventDefault(); });
+  bar.addEventListener('pointermove', e => {
+    if (!on || (!moved && Math.abs(e.clientY - downY) < 3)) return;
+    moved = true;
+    const q = document.querySelector('.queue-panel').getBoundingClientRect(), x = document.querySelector('.exec-row').getBoundingClientRect();
+    const total = q.height + x.height;
+    if (total > 50) { uiSplit = (e.clientY - q.top - 4) / total; applyUiSplit(); }
+  });
+  const end = e => { if (!on) return; on = false; bar.classList.remove('drag'); document.body.classList.remove('split-drag');
+    if (moved) { lastTap = 0; saveUiSplit(); } else lastTap = e.timeStamp; };   // a tap without a drag: maybe the first half of a double-click
+  bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+})();
 function syncUiFromServer(st) {
   if (uiSynced || !st || !st.ui) return;
   uiSynced = true;
+  let lsSplit = null;
+  try { lsSplit = localStorage.getItem('crunch_ui_split'); } catch (e) {}
+  if (!lsSplit && st.ui.split) { uiSplit = st.ui.split; applyUiSplit(); }
   let ls = null;
   try { ls = localStorage.getItem('crunch_ui_zoom'); } catch (e) {}
   if (!ls && st.ui.zoom && st.ui.zoom !== uiScale) { uiScale = st.ui.zoom; applyUiZoom(); }
