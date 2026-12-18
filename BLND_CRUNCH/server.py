@@ -407,7 +407,13 @@ def push_state(force=True):
 # ================= SAVE GUARD: a render job must never save a .blend =================
 # The tool itself never saves a .blend. But your own code can: EXTRA PYTHON, a SCRIPT (-P) file, a RAW
 # command, FLAGS. A job whose code holds a save command is not started (unless you allow it for that job).
-SAVE_RE = re.compile(r"save_as_mainfile|save_mainfile|\bwm\s*\.\s*save_|libraries\s*\.\s*write\s*\(", re.I)
+SAVE_RE = re.compile(r"save_as_mainfile|save_mainfile|libraries\s*\.\s*write\s*\(", re.I)
+
+
+def has_save(text):
+    """Is there a save command in this code? A comment (# after a space or at the start of a line) does not
+    count. A # inside a name like shot_#### is not a comment."""
+    return bool(SAVE_RE.search(re.sub(r"(?m)(^|\s)#(?!#)[^\n]*", r"\1", text or "")))
 _SCRIPT_SAVE_CACHE = {}
 _RAW_SCRIPTS = {}
 
@@ -421,7 +427,7 @@ def _script_saves(path):
             if len(_SCRIPT_SAVE_CACHE) > 300:
                 _SCRIPT_SAVE_CACHE.clear()
             with open(path, "r", encoding="utf-8", errors="replace") as f:
-                _SCRIPT_SAVE_CACHE[key] = bool(SAVE_RE.search(f.read(3000000)))
+                _SCRIPT_SAVE_CACHE[key] = has_save(f.read(3000000))
         return _SCRIPT_SAVE_CACHE[key]
     except OSError:
         return False
@@ -431,7 +437,7 @@ def job_saves(job):
     """Where a job would save a .blend: list of places ('EXTRA PYTHON', 'SCRIPT x.py', ...). [] = nowhere found."""
     out = []
     if job.get("render_mode") == "raw":
-        if SAVE_RE.search(job.get("raw_cmd") or ""):
+        if has_save(job.get("raw_cmd")):
             out.append("the RAW command")
         for m in re.finditer(r"""[^\s"'<>|;&]+\.py\b|"[^"\n]+\.py"|'[^'\n]+\.py'""", job.get("raw_cmd") or "", re.I):
             sp = m.group(0).strip("\"'")
@@ -452,9 +458,9 @@ def job_saves(job):
         return list(dict.fromkeys(out))
     if job.get("lock"):
         return out                                         # LOCK: none of the job's own code runs
-    if SAVE_RE.search(job.get("py_code") or ""):
+    if has_save(job.get("py_code")):
         out.append("EXTRA PYTHON")
-    if SAVE_RE.search(job.get("extra_args") or "") or SAVE_RE.search(job.get("script_args") or ""):
+    if has_save(job.get("extra_args")) or has_save(job.get("script_args")):
         out.append("FLAGS / ARGS")
     for sp in job_scripts(job):
         if _script_saves(sp):
