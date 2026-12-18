@@ -1,6 +1,7 @@
-BLND//CRUNCH v0.9.15 - Demoscene CLI Render Launcher for Blender (Windows)
+BLND//CRUNCH v0.9.16 - Demoscene CLI Render Launcher for Blender (Windows)
 Inspired by ilisho/blender-cmd-rendering-cheatsheet
 =======================================================================
+v0.9.16: BLND-CHAN dances while a render is running (in time with the chiptune when it plays).
 v0.9.15: RECIPES: save a job's settings (no paths) and put them on any other job from its RECIPE menu;
          save the whole queue and LOAD it later. Recipes are files in the "recipes" folder (never sent to git):
          copy them to another PC to share. PREVIEW switch on a job: smaller picture, fewer samples, frames
