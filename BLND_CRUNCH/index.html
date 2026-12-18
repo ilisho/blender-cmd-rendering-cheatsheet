@@ -721,6 +721,17 @@
     </div>
   </div>
 </div>
+<div class="modal-bg" id="folderModal" onclick="if(event.target===this)closeFolderModal()">
+  <div class="modal-box">
+    <div class="modal-title">CREATE OUTPUT FOLDER?</div>
+    <pre class="modal-body" id="folderModalBody"></pre>
+    <div class="modal-btns">
+      <button class="btn btn-sm" onclick="closeFolderModal()">CANCEL</button>
+      <button class="btn btn-sm" onclick="folderModalGo(false)">OPEN EXISTING PARENT</button>
+      <button class="btn btn-sm btn-blue" onclick="folderModalGo(true)">CREATE &amp; OPEN</button>
+    </div>
+  </div>
+</div>
 <div class="drop-overlay" id="dropOverlay"><div>&#8681; DROP .BLEND FILES &#8681;<small>files are located on disk by name, size and date</small></div></div>
 
 <script>
@@ -1795,6 +1806,8 @@ function renderState(st) {
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm ${locked ? 'btn-red' : ''}" onclick="updJob('${j.id}', {lock: ${!locked}})" title="${locked ? 'LOCKED: renders 100% as saved in the .blend, every field is ignored (your values are kept). Click to unlock and edit.' : 'Lock this job to the .blend: render exactly as saved in the file, ignore every field below. Your values are kept for when you unlock.'}">${locked ? '&#128274; LOCKED TO .BLEND' : '&#128275; LOCK TO .BLEND'}</button>`}
             ${j.render_mode === 'raw' ? '' : `<button class="btn btn-sm" onclick="resetToSceneDefault('${j.id}')" ${locked ? 'disabled' : ''} title="Throw away your changes on this job and refill every field with the .blend's own values">RESET TO FILE</button>`}
             ${j.render_mode === 'raw' && !j.blend_path ? '' : `<button class="btn btn-sm" onclick="probeJob('${j.id}')" title="Read the .blend again: scenes, frame range, resolution, format, samples, Persistent / Noise / Denoise (runs Blender in the background for a few seconds)">READ FILE</button>`}
+            <button class="btn btn-sm" onclick="openJobFolder('${j.id}', 'blend')" title="Open the folder of the .blend file (the file is selected)">&#128194; FILE</button>
+            <button class="btn btn-sm" onclick="openJobFolder('${j.id}', 'out')" title="Open the folder the frames are rendered into">&#128194; OUT</button>
             ${j.render_mode === 'raw' ? `<button class="btn btn-sm" onclick="copyCmd('${j.id}', '${(j.raw_shell || 'ps') === 'cmd' ? 'cmd' : 'ps'}')" title="Copy the command exactly as typed">COPY</button>` : `<button class="btn btn-sm" onclick="copyCmd('${j.id}', 'cmd')" title="Copy this job's command for CMD">CMD</button>
             <button class="btn btn-sm" onclick="copyCmd('${j.id}', 'ps')" title="Copy this job's command for PowerShell">PS</button>`}
             ${j.status === 'done' || j.status === 'error' || j.status === 'paused' ? `<button class="btn btn-sm" onclick="updJob('${j.id}', {status:'ready'})" title="Render this job again from the start (forgets the paused position)">RESET</button>` : ''}
@@ -1848,7 +1861,7 @@ function renderState(st) {
             <span class="field-lbl" title="Folder the frames are written to. Empty = output path saved in the .blend">OUT FOLDER:</span>
             <input type="text" class="out-inp" value="${esc(j.out_dir)}" placeholder="(from .blend)" title="Folder to render into" onchange="updJob('${j.id}', {out_dir: this.value})" />
             <button class="btn btn-sm" onclick="browseOut('${j.id}')" title="Pick folder">...</button>
-            <button class="btn btn-sm" onclick="openFolder(${jsArg(j.out_dir)})" title="Open folder">DIR</button>
+            <button class="btn btn-sm" onclick="openJobFolder('${j.id}', 'out')" title="Open the folder the frames go to">DIR</button>
           </div>
           <div class="field-grp">
             <span class="field-lbl" title="File name. &quot;_&quot; and the frame number are added automatically: misty -> misty_0001.png. Empty = 0001.png">NAME:</span>
@@ -2390,6 +2403,27 @@ async function pauseRender() { playBeep(440, 0.08); await api('/api/render/pause
 async function abortRender() { playBeep(220, 0.12); await api('/api/render/abort', {}); }
 async function cancelPostAction() { await api('/api/render/cancel_post', {}); }
 async function openFolder(path) { if (path) await api('/api/open_folder', { path }); }
+// 📂 FILE / 📂 OUT: the server works the paths out from the job. A missing output folder is created
+// only after you say yes; a path whose drive doesn't exist is refused.
+let folderAsk = null;
+async function openJobFolder(id, which, create = false) {
+  const r = await api('/api/job_folder', { id, which, create });
+  if (r.ask) {
+    folderAsk = { id, which, parent: r.parent };
+    document.getElementById('folderModalBody').textContent =
+      'This folder does not exist yet:\n\n   ' + r.folder + '\n\nIt will be created inside the existing folder:\n\n   ' + r.parent;
+    document.getElementById('folderModal').classList.add('on');
+    return;
+  }
+  if (r.msg) showToast(r.msg);
+}
+function closeFolderModal() { document.getElementById('folderModal').classList.remove('on'); folderAsk = null; }
+async function folderModalGo(create) {
+  const a = folderAsk; closeFolderModal();
+  if (!a) return;
+  if (create) await openJobFolder(a.id, a.which, true);
+  else await openFolder(a.parent);
+}
 async function copyCmd(id, shell = 'cmd') {
   const r = await api('/api/cmd_preview', { id, shell });
   if (r.cmd) {

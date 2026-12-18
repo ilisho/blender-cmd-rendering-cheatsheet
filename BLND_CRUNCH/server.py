@@ -895,6 +895,60 @@ def split_out(path):
     return ntpath.dirname(path), ntpath.basename(path)
 
 
+def job_folders(job):
+    """(blend file, output folder) of a job, as full Windows paths ('' = unknown).
+    RAW jobs are read through the RAW -> JOB parser; a job without its own OUT uses the .blend's output."""
+    src = job
+    if job.get("render_mode") == "raw":
+        try:
+            res = parse_raw_command((job.get("raw_cmd") or "")[:200000], job.get("raw_shell") or "ps", half_open=True)
+        except Exception:
+            res = {"ok": False}
+        if res.get("ok") and res.get("jobs"):
+            src = dict(new_job_fields(""), **res["jobs"][0])
+            src.setdefault("blend_out_dir", job.get("blend_out_dir", ""))
+            src.setdefault("blend_out_name", job.get("blend_out_name", ""))
+        else:
+            src = dict(job, out_dir="", out_name="")
+    blend = (src.get("blend_path") or job.get("blend_path") or "").strip().strip('"')
+    out = "" if job.get("lock") and job.get("render_mode") != "raw" else resolve_output(src)
+    if not out:                                            # the .blend's own output path (read by PROBE)
+        d, n = (src.get("blend_out_dir") or "").strip(), (src.get("blend_out_name") or "").strip()
+        out = ntpath.join(d, n) if d and n else (d + "\\" if d else n)
+    folder = ""
+    if out:
+        if out.startswith("//"):                           # Blender's "next to the .blend file"
+            out = ntpath.join(ntpath.dirname(blend), out[2:]) if blend else ""
+        if out:
+            folder = out.rstrip("\\/") if out.endswith(("\\", "/")) else ntpath.dirname(out)
+            folder = ntpath.normpath(folder) if folder else ""
+    return blend, folder
+
+
+def folder_plan(folder):
+    """What OPEN does with an output folder: ('open', folder) / ('create', nearest existing parent) /
+    ('nowhere', reason). Only a full path whose drive (or network share) exists can be created."""
+    if not folder or not ntpath.isabs(folder) or ".." in re.split(r"[\\/]", folder):
+        return "nowhere", "The output path is not a full path on this PC"
+    if os.path.isdir(folder):
+        return "open", folder
+    if os.path.exists(folder):
+        return "nowhere", "A file with this name is in the way: " + folder
+    drive = ntpath.splitdrive(folder)[0]
+    if not drive or not os.path.isdir(drive + "\\"):
+        return "nowhere", f"Drive {drive or '?'} does not exist on this PC. Set another OUT folder."
+    parent = folder
+    while True:
+        up = ntpath.dirname(parent)
+        if up == parent:
+            return "nowhere", "No part of this path exists on this PC. Set another OUT folder."
+        parent = up
+        if os.path.isdir(parent):
+            return "create", parent
+        if os.path.exists(parent):
+            return "nowhere", "A file with this name is in the way: " + parent
+
+
 def resolve_output(job):
     """OUT FOLDER + NAME -> the path given to Blender's -o ('' = keep the .blend's own output)."""
     folder = (job.get("out_dir") or "").strip().strip('"')
@@ -2930,6 +2984,46 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/render/cancel_post":
             CANCEL_POST_FLAG = True
             self._send_json({"ok": True})
+            return
+
+        if parsed.path == "/api/job_folder":
+            # 📂 FILE / 📂 OUT on a job card. Paths come from the job itself, never from the page.
+            which, create = body.get("which"), bool(body.get("create"))
+            with STATE_LOCK:
+                job = next((dict(j) for j in STATE["queue"] if j["id"] == body.get("id")), None)
+            if not job:
+                self._send_json({"ok": False, "msg": "Job not found."})
+                return
+            blend, folder = job_folders(job)
+            try:
+                if which == "blend":
+                    if blend and os.path.isfile(blend):
+                        subprocess.Popen(["explorer", "/select,", ntpath.normpath(blend)])
+                        self._send_json({"ok": True})
+                    elif blend and os.path.isdir(ntpath.dirname(blend)):
+                        os.startfile(ntpath.dirname(blend))
+                        self._send_json({"ok": True, "msg": "The .blend file is not there any more - opened its folder."})
+                    else:
+                        self._send_json({"ok": False, "msg": ("Folder not found: " + ntpath.dirname(blend)) if blend else "This job has no .blend file."})
+                    return
+                if not folder:
+                    self._send_json({"ok": False, "msg": "No output folder known for this job (set OUT, or READ FILE to get the .blend's own)."})
+                    return
+                plan, arg = folder_plan(folder)
+                if plan == "open":
+                    os.startfile(folder)
+                    self._send_json({"ok": True})
+                elif plan == "create" and create:
+                    os.makedirs(folder, exist_ok=True)
+                    push_log(f"Created output folder: {folder}", "ok")
+                    os.startfile(folder)
+                    self._send_json({"ok": True, "msg": "Folder created."})
+                elif plan == "create":
+                    self._send_json({"ok": False, "ask": True, "folder": folder, "parent": arg})
+                else:
+                    self._send_json({"ok": False, "msg": arg, "folder": folder})
+            except Exception as e:
+                self._send_json({"ok": False, "msg": f"Could not open: {e}"})
             return
 
         if parsed.path == "/api/open_folder":
