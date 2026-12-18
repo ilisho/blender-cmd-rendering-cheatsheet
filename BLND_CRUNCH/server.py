@@ -1125,6 +1125,8 @@ def port_export(jobs):
     res = []
     for j in jobs:
         if j.get("render_mode") == "raw":
+            if not (j.get("raw_cmd") or "").strip():
+                continue                                   # an empty RAW job: nothing to export (and IMPORT would refuse it)
             d = {"render_mode": "raw", "name": j.get("name", ""), "raw_shell": j.get("raw_shell") or "ps", "raw_cmd": j.get("raw_cmd") or ""}
         else:
             base = new_job_fields(j.get("blend_path", ""))
@@ -3362,9 +3364,10 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("kind") == "queue":
                     with STATE_LOCK:
                         jobs = [dict(j) for j in STATE["queue"]]
-                    if not jobs:
+                    data = json.loads(port_export(jobs))
+                    if not data["jobs"]:
                         raise ValueError("the queue is empty")
-                    file = recipe_save(body.get("name"), json.loads(port_export(jobs)))
+                    file = recipe_save(body.get("name"), data)
                 else:
                     with STATE_LOCK:
                         job = next((dict(j) for j in STATE["queue"] if j["id"] == body.get("id")), None)
@@ -3433,7 +3436,8 @@ class Handler(BaseHTTPRequestHandler):
             ids = body.get("ids")
             with STATE_LOCK:
                 jobs = [dict(j) for j in STATE["queue"] if not isinstance(ids, list) or j["id"] in ids]
-            self._send_json({"ok": True, "text": port_export(jobs), "count": len(jobs)})
+            text = port_export(jobs)
+            self._send_json({"ok": True, "text": text, "count": len(json.loads(text)["jobs"])})
             return
 
         if parsed.path in ("/api/import/parse", "/api/import/apply"):

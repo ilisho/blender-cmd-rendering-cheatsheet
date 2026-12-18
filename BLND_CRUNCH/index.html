@@ -2665,8 +2665,14 @@ async function importApply() {
 async function exportQueue() {
   const r = await api('/api/export', {});
   if (!r.ok || !r.count) { showToast('THE QUEUE IS EMPTY'); return; }
-  await navigator.clipboard.writeText(r.text);
-  showToast(`QUEUE COPIED AS TEXT (${r.count} JOB(S))`);
+  let copied = false;
+  try { await navigator.clipboard.writeText(r.text); copied = true; } catch (e) {
+    try {                                   // the browser refused (window not in focus): the old way
+      const ta = document.createElement('textarea'); ta.value = r.text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); copied = document.execCommand('copy'); ta.remove();
+    } catch (e2) {}
+  }
+  showToast(copied ? `QUEUE COPIED AS TEXT (${r.count} JOB(S))` : 'COULD NOT COPY - CLICK THE WINDOW AND PRESS EXPORT AGAIN');
 }
 
 // 📂 FILE / 📂 OUT: the server works the paths out from the job. A missing output folder is created
